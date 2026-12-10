@@ -480,7 +480,7 @@ def _find_window(text: str):
 
 INCLUDE_RE = re.compile(
     r"(including (this|the current|the present) (one|event|payment|transfer|transaction|cash[\s-]?out)"
-    r"|(this|the current) (one|event|payment|transfer|transaction|cash[\s-]?out)( itself)? (also |too )?(counts|included|is included|is counted)"
+    r"|(this|the current) (one|event|payment|transfer|transaction|cash[\s-]?out)( itself)? (also |too )?(counts|counting|counted|included|is included|is counted)"
     r"|counting (this|the current) (one|event|payment|transfer|transaction|cash[\s-]?out)"
     r"|(this|the current) (one|event|payment|transfer|transaction|cash[\s-]?out) included"
     r"|and this (one|event|payment|transfer|transaction|cash[\s-]?out)"
