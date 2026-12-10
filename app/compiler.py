@@ -118,7 +118,9 @@ def condition_span(low: str, dmatch, rspan) -> str:
     intro_before = None
     for m in INTRO_RE.finditer(low):
         if m.start() < out_start:
-            intro_before = intro_before or m
+            pre = low[:m.start()].rstrip()
+            if intro_before is None and (pre == "" or pre[-1] in ".,;:"):
+                intro_before = m
         else:
             break
     if intro_before is not None:
@@ -275,10 +277,18 @@ def protect(cond: str, ctx: Ctx) -> str:
         ctx.lists.append([parse_value_atom(x, ctx) for x in items if x.strip()])
         return f" {m.group(1)} {PH_OPEN}l{len(ctx.lists) - 1}{PH_CLOSE} "
     s = list_re.sub(_l, s)
-    # event-kind enumerations outside parentheses
+    # appositive commas around "including this one" and window phrases
+    s = re.sub(r",\s*((?:including|counting|plus) (?:this|the current|the present) (?:one|event|payment|transfer|transaction|cash[\s-]?out|card payment|bill payment)(?: too| as well| itself)?|this one included|this one counts too)\s*,?",
+               r" \1 ", s)
+    s = re.sub(r",\s*((?:in|within|during|over|across) the (?:last |past |previous |preceding )?\d+ minutes?)", r" \1", s)
+    s = re.sub(r"(\bbefore (?:this|the current|it)(?: one| event| payment| transfer| transaction| cash[\s-]?out| login)?),\s*(?=(?:including|counting|is|are|was|were|has|have|had|equals|comes|came|reaches|reached|totals?|adds)\b)",
+               r"\1 ", s)
+    # event-kind enumerations outside parentheses (nouns and verb phrases)
     art = r"(?:(?:an?|the)\s+)?"
-    kind_list = re.compile(r"\b" + art + r"(?:" + KIND_ALT + r")(?:\s*(?:,\s*(?:(?:or|and)\s+)?|\s+(?:or|and)\s+)" + art
-                           + r"(?:" + KIND_ALT + r"))+\b")
+    kalt = (KIND_ALT + r"|logged in|log(?:ged)? in|signed in|made (?:any )?(?:transfers?|logins?|card payments?|"
+            r"bill payments?|(?:mfs )?cash[\s-]?outs?)|cashed out|transferred(?: money)?|paid bills?")
+    kind_list = re.compile(r"\b" + art + r"(?:" + kalt + r")(?:\s*(?:,\s*(?:(?:or|and)\s+)?|\s+(?:or|and)\s+)" + art
+                           + r"(?:" + kalt + r"))+\b")
 
     def _k(m):
         ctx.parens.append(m.group(0))
@@ -579,12 +589,8 @@ def _feature(text: str, ctx: Ctx, window):
         if "CARD_TXN" in kinds and re.search(r"\bcard\b(?! payments?| transactions?| purchases?| charges?)", full):
             key = "card"
 
-    if measure == "count" and re.search(r"\b(at most|no more than|of|for|worth|under|not more than)?\s*100\s*(taka)?\s*(" + OL + r"|or less)", full) and "CARD_TXN" in kinds:
-        filt = "small_card"
-    if re.search(r"\b(at most|no more than)\s+100\b", full) and "CARD_TXN" in kinds and measure == "count":
-        filt = "small_card"
-    if re.search(r"\b10000\s*(taka)?\s*" + OM + r"|\bat least 10000\b|\bno less than 10000\b", full) and measure == "count":
-        filt = "big"
+    if getattr(ctx, "filt", None) and measure == "count":
+        filt = ctx.filt
     if re.search(r"\bnever paid\b|\bnew payees?\b|\bnot paid before\b|\bfirst time\b|\bhas never paid\b|\bhad never paid\b|\bfirst[\s_]seen\b", full) and measure == "sum":
         filt = "new_payee"
 
@@ -662,7 +668,7 @@ def _event_field(subj: str, full: str, op, value):
         return "counterparty.mins_since_beneficiary_add"
     if re.search(r"\bfirst paid\b|\bfirst (sent|paid) (money )?to\b|\bfirst payment to\b", s) and re.search(r"\bdays?\b", s):
         return "counterparty.first_seen_days"
-    if re.search(r"\bnever (paid|sent|transferred)\b|\bnew payee\b|\bnot paid (them|this payee|before)\b|\bhas not paid\b|\bhasn't paid\b|\bfirst time\b", s):
+    if re.search(r"\bnever (paid|sent|transferred)\b|\bnew payee\b|\bpayee (is|being|was) new\b|\bis the payee new\b|\bnot paid (them|this payee|before)\b|\bhas not paid\b|\bhasn't paid\b|\bfirst time\b", s):
         return "counterparty.is_new"
     if re.search(r"\bper ?cent\b|%|\bpercentage\b", s) and re.search(r"\bmonthly\b|\baverage\b", s):
         return "txn.amount_pct_of_monthly_avg"
@@ -747,9 +753,28 @@ ASSERTIONS = [
 ]
 
 
+FILTER_SMALL = re.compile(r"\b(?:of|for|worth|each of)?\s*(?:(?:at most|no more than|not more than)\s+100(?!\d)(?:\s*taka)?|(?<!\d)100\s*(?:taka)?\s*" + KW_OPEN + "ol" + KW_CLOSE + ")")
+FILTER_BIG = re.compile(r"\b(?:of|for|worth|each of)?\s*(?:(?:at least|no less than|not less than)\s+10000(?!\d)(?:\s*taka)?|(?<!\d)10000\s*(?:taka)?\s*" + KW_OPEN + "om" + KW_CLOSE + ")")
+CMP_COUNT = re.compile(KW_OPEN + r"(?:ol|om)" + KW_CLOSE + r"|\b(?:at least|at most|no more than|no less than|not more than|not less than|more than|less than|fewer than|greater than)\b")
+
+
+def _filters(t: str):
+    filt = None
+    if len(CMP_COUNT.findall(t)) >= 2:
+        m = FILTER_SMALL.search(t)
+        if m and re.search(r"card", t):
+            return "small_card", t[:m.start()] + " " + t[m.end():]
+        m = FILTER_BIG.search(t)
+        if m:
+            return "big", t[:m.start()] + " " + t[m.end():]
+    return filt, t
+
+
 def compile_leaf(text: str, ctx: Ctx) -> dict:
     raw = text.strip()
     window, t = _find_window(raw)
+    filt, t = _filters(t)
+    ctx.filt = filt
     op, value, rest = _operator(t, ctx)
     full = _expand(t, ctx)
 
@@ -770,10 +795,10 @@ def compile_leaf(text: str, ctx: Ctx) -> dict:
         if f not in ("UNKNOWN", "AMBIG", None):
             fact = f
         elif window is not None or re.search(r"\bnumber of\b|\bhow many\b|\bdifferent\b|\bdistinct\b", full):
-            ef = None if window is not None else _event_field(rest, _expand(rest, ctx), op, value)
+            ef = None if window is not None else _event_field(rest, _expand(t, ctx), op, value)
             fact = ef or ("unknown:" + re.sub(r"\s+", "_", raw)[:60])
     if fact is None:
-        fact = _event_field(rest, _expand(rest, ctx), op, value)
+        fact = _event_field(rest, _expand(t, ctx), op, value)
     if fact is None and looks_history:
         f = _feature(t, ctx, window)
         if f not in ("UNKNOWN", "AMBIG", None):
