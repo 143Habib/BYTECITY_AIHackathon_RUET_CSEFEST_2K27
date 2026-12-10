@@ -31,3 +31,28 @@ CASES = [
 @pytest.mark.parametrize("text,when", CASES)
 def test_final_hour_wordings(text, when):
     assert compile_rule_text(text)["when"] == when
+
+
+T = L("event.type", "eq", "TRANSFER")
+MORE = [
+    ('If it\'s a transfer to the account "X-77"' + O, {"all": [T, L("event.counterparty.account_id", "eq", "X-77")]}),
+    ('If it\'s a transfer to a payee at "Byte City Bank"' + O, {"all": [T, L("event.counterparty.bank", "eq", "Byte City Bank")]}),
+    ('If it\'s a card payment at the merchant "M-55"' + O, {"all": [CARD, L("event.merchant.id", "eq", "M-55")]}),
+    ('If it\'s a card payment with the card "K-1"' + O, {"all": [CARD, L("event.card_id", "eq", "K-1")]}),
+    ('If it\'s an MFS cash-out through the agent "AG-9"' + O,
+     {"all": [L("event.type", "eq", "MFS_CASHOUT"), L("event.agent_id", "eq", "AG-9")]}),
+    ("If it's a transfer" + O, T),
+    ("If it's a bill payment" + O, L("event.type", "eq", "BILL_PAY")),
+]
+
+
+@pytest.mark.parametrize("text,when", MORE)
+def test_kind_with_named_field(text, when):
+    assert compile_rule_text(text)["when"] == when
+
+
+@pytest.mark.parametrize("text", ["If it's a transfer from a student" + O,
+                                  'If it\'s a transfer to someone called "Rakib"' + O])
+def test_kind_with_unread_rest_fails_instead_of_matching_every_event(text):
+    with pytest.raises(Exception):
+        compile_rule_text(text)

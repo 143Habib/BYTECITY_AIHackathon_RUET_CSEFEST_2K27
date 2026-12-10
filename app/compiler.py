@@ -308,6 +308,14 @@ def protect(cond: str, ctx: Ctx) -> str:
                r" and the merchant's country is not \1 ", s)
     s = re.sub(_at + r"(?:whose country is|in|from)\s+" + _q, r" and the merchant's country is \1 ", s)
     s = re.sub(r"\bthe merchant is (?:located |based )?outside(?: of)?\s+" + _q, r"the merchant's country is not \1", s)
+    # "a transfer to the account "X-77"", "to a payee at "Byte City Bank"", "a card payment at the merchant "M-55"",
+    # "with the card "K-1"", "through the agent "AG-9"": name the field as its own condition
+    s = re.sub(r"\s(?:sent |made |paid )?to (?:the |a )?(?:payee(?:'s)? )?account\s+" + _q, r" and the payee's account is \1 ", s)
+    s = re.sub(r"\s(?:sent |made |paid )?to (?:the |a )?payee\s+(?:at|with|in|banking (?:at|with))\s+(?:the bank\s+)?" + _q,
+               r" and the payee's bank is \1 ", s)
+    s = re.sub(r"\s(?:made |paid |done )?(?:at|with|to) the merchant\s+" + _q, r" and the merchant is \1 ", s)
+    s = re.sub(r"\s(?:made |paid |done )?(?:with|on|using) the card\s+" + _q, r" and the card is \1 ", s)
+    s = re.sub(r"\s(?:made |paid |done )?(?:through|via|with|at) the agent\s+" + _q, r" and the agent is \1 ", s)
     # "the account had not been active for 180 days or more (before tonight)"
     s = re.sub(r"\b(the (?:account|customer)) (?:had|has) not been (?:active|used)\b", r"\1 has been inactive", s)
     s = re.sub(r"(\binactive for \d+ days?\s*(?:" + re.escape(OM) + "|" + re.escape(OL) + r")?)\s*before (?:tonight|this night|today)\b",
@@ -1118,11 +1126,16 @@ def _compile_leaf(text: str, ctx: Ctx) -> dict:
             finally:
                 ctx.in_type = False
             facts = _leaf_facts(inner, [])
-            if facts and all(_exclusive_to(f, kinds[0]) for f in facts if f != "event.type"):
-                return inner
             if facts == ["event.type"]:
-                if re.search(r"\d|" + PH_OPEN + "|" + KW_OPEN, m.group("more")):
+                # only the kind was read: the rest of the clause ("to the account "X-77"", "from a student")
+                # would be dropped and the rule would fire on every event of that kind
+                if re.search(r"\d|" + PH_OPEN + "|" + KW_OPEN + r"|[a-z]{3,}", m.group("more")) and not re.fullmatch(
+                        r"\s*(?:payments?|transfers?|cash-?outs?|transactions?|txns?|events?)?\s*"
+                        r"(?:tonight|now|again|today|this night|at all|of any (?:amount|size|kind)|of any amount at all)?\s*",
+                        m.group("more")):
                     raise CompileError(f"part of the leaf was not read: {raw}")
+                return inner
+            if facts and all(_exclusive_to(f, kinds[0]) for f in facts if f != "event.type"):
                 return inner
             tleaf = {"fact": "event.type", "op": "eq", "value": kinds[0]}
             return {"all": [tleaf] + (inner["all"] if "all" in inner else [inner])}
