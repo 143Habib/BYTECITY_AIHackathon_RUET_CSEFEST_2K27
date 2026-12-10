@@ -50,6 +50,21 @@ STOP_FALSE_RE = re.compile(
     r"|(the )?(rest|remaining rules|other rules|later rules|rest of the rules) (are|is|will be|get) still (checked|evaluated)"
     r"|go on to check|still check the rest|continue to check")
 FREEZE_RE = re.compile(r"\bfreez(e|es|ing)\b|\bfrozen\b")
+FREEZE_NEG_BEFORE = re.compile(r"\b(?:don't|do not|dont|never|without|no|not|nor|shouldn't|should not|must not|mustn't|"
+                               r"won't|will not|isn't|is not|need not|needn't|neither|rather than|instead of)"
+                               r"(?:\s+(?:be|been|to|the|their|this|that|an?|account|any|its|it|actually|also|yet))*\s+$")
+
+
+NEG_STOP_RE = re.compile(r"\b(?:do not|don't|dont|never|without)\s+(?:stop|skip|skipping|stopping)\b")
+BARE_STOP_RE = re.compile(r"(?:,|\band|\bthen)\s+stop(?:\s+(?:here|there|now|at this rule|evaluating|looking))?\s*(?:[.;,]|$)")
+
+
+def _freeze_said(low: str) -> bool:
+    """True when some 'freeze'/'frozen' in the text is not negated ("don't freeze", "without freezing", "no freeze")."""
+    for m in FREEZE_RE.finditer(low):
+        if not FREEZE_NEG_BEFORE.search(low[max(0, m.start() - 40):m.start()]):
+            return True
+    return False
 
 INTRO_RE = re.compile(
     r"(?:^|(?<=[\s,;:.]))(if|when|whenever|in case|provided that|as long as|for any (?:payment|event|transfer|transaction|one) (?:where|in which)|in any case where|any time)\b")
@@ -86,8 +101,10 @@ def extract_outcome(low: str):
     decision = _decision_word(dmatch.group(1))
     if reason is None:
         raise CompileError("no reason")
-    freeze = bool(FREEZE_RE.search(low))
-    if STOP_TRUE_RE.search(low):
+    freeze = _freeze_said(low)
+    if NEG_STOP_RE.search(low):
+        stop = False
+    elif STOP_TRUE_RE.search(low) or BARE_STOP_RE.search(low):
         stop = True
     elif STOP_FALSE_RE.search(low):
         stop = False
@@ -102,6 +119,11 @@ OUTCOME_STRIP = [
     r"(and\s+|,\s*)?(then\s+)?(do not|don't|dont|never)\s+(check|evaluate|look at|consider)\s+any\s+(further|more|other|later)\s+rules?",
     r"(and\s+|,\s*)?(then\s+)?(keep (on )?checking|continue checking|carry on checking|go on checking|keep evaluating)( the rest)?( of the rules)?",
     r"(and\s+|,\s*)?(also\s+)?freez(e|es|ing) (the|their|this|that) account",
+    r"(and\s+|but\s+|,\s*|;\s*)?(do not|don't|dont|never|without) freez(e|es|ing) (the|their|this|that|any) account",
+    r"(and\s+|but\s+|,\s*|;\s*)?(the|their|this) account (should|must|will|is to)? ?(not|never) be frozen",
+    r"(and\s+|,\s*)?\(?no freeze\)?",
+    r"(and\s+|,\s*|;\s*)?(then\s+)?(do not|don't|dont|never)\s+(stop|skip)( checking| evaluating)?( any of)?( the)? (other|remaining|further|later|rest)( of the)?( rules)?",
+    r"(and\s+|,\s*|;\s*)(then\s+)?stop(\s+(here|there|now|at this rule|evaluating|looking))?\s*$",
     r"(and\s+|,\s*|;\s*)?(then\s+)?without (checking|evaluating|looking at|considering) any (further|more|other|later) rules?",
     r"(and\s+|,\s*|;\s*)?(then\s+)?(go on to check|continue to check|still check) the rest( of the rules)?",
     r"\bonce (that|this|it) (matches|is the case|happens)\b",
