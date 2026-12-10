@@ -6,7 +6,7 @@ unrecognised leaf. The model sees the rule text and the keyword definitions only
 its JSON is validated (keywords, operators, numbers and literals that really occur
 in the text) before use. Any failure or timeout falls back to the deterministic result.
 
-Env: NW_LLM_MODEL (default claude-opus-5-5), NW_LLM_TIMEOUT (seconds, default 5),
+Env: NW_LLM_MODEL (default claude-opus-5-5), NW_LLM_TIMEOUT (seconds, default 4),
 NW_LLM_EFFORT (default low).
 """
 from __future__ import annotations
@@ -103,7 +103,7 @@ async def compile_rule(text: str):
     import anthropic
     if _client is None:
         _client = anthropic.AsyncAnthropic(max_retries=0,
-                                           timeout=float(os.environ.get("NW_LLM_TIMEOUT", "5")))
+                                           timeout=float(os.environ.get("NW_LLM_TIMEOUT", "4")))
     resp = await _client.messages.create(
         model=os.environ.get("NW_LLM_MODEL", "claude-opus-5-5"),
         max_tokens=2000,

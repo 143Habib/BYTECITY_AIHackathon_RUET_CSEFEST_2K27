@@ -34,7 +34,7 @@ problem ZIP); it is not committed — copy it there to run the replay.
 | --- | --- |
 | `ANTHROPIC_API_KEY` | Enables the LLM fallback for rule texts the deterministic compiler cannot fully read |
 | `NW_LLM_MODEL` | Model for the fallback, default `claude-opus-5-5` |
-| `NW_LLM_TIMEOUT` / `NW_LLM_EFFORT` | Fallback timeout in seconds (default 5) and effort (default `low`) |
+| `NW_LLM_TIMEOUT` / `NW_LLM_EFFORT` | Fallback timeout in seconds (default 4) and effort (default `low`) |
 | `NW_KEEPALIVE_URL` / `NW_KEEPALIVE` | Self `/health` ping so a free instance never sleeps (uses `RENDER_EXTERNAL_URL` on Render; `NW_KEEPALIVE=0` disables) |
 
 ## Deployment
