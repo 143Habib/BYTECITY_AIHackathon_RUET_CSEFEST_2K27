@@ -1,0 +1,912 @@
+"""English rule text -> compiled rule (Rule Language §1.1-1.7).
+
+Deterministic compiler. Pipeline for one rule text:
+  1. normalise quotes/whitespace, pull out "quoted literals" (kept exactly),
+  2. read the outcome (decision, reason, freeze, stop) from the fixed outcome words,
+  3. cut out the condition span,
+  4. protect multi-word phrases that contain and/or/commas (value lists, event-kind
+     lists, "or less"/"or more", "is missing or null", parentheticals),
+  5. recursive-descent parse of the grouping words (both/either/all of these/...),
+  6. map every leaf phrase to a keyword of the table + operator + typed value.
+An unrecognised leaf subject compiles to a fact that is not in the keyword table,
+which always reads as missing (Rule Language §1.6 item 5).
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+
+from .features import SPECS
+
+PH_OPEN, PH_CLOSE = "⟦", "⟧"   # ⟦ ⟧ placeholders
+KW_OPEN, KW_CLOSE = "⟨", "⟩"   # ⟨ ⟩ keywords
+
+
+class CompileError(Exception):
+    pass
+
+
+# ======================================================================= outcome
+
+REASONS = [
+    (r"no fraud reason", "NONE"),
+    (r"account[\s-]+takeover", "ACCOUNT_TAKEOVER"),
+    (r"mule activity", "MULE_ACTIVITY"),
+    (r"social[\s-]+engineering scam", "SOCIAL_ENGINEERING_SCAM"),
+    (r"card testing", "CARD_TESTING"),
+    (r"dormant reactivation", "DORMANT_REACTIVATION"),
+]
+DECISION_RE = re.compile(
+    r"\b(approve|approves|approved|approving|hold|holds|holding|held|decline|declines|declined|declining)\b")
+STOP_TRUE_RE = re.compile(
+    r"(do not|don't|dont|do n't|never|no need to)\s+(check|evaluate|look at|consider)\s+any\s+(further|more|other|later)\s+rules?"
+    r"|no further rules|stop checking|not check any further rules|skip (all )?(the )?(remaining|further|later) rules")
+STOP_FALSE_RE = re.compile(
+    r"keep (on )?checking|continue checking|carry on checking|check(ing)? the rest|go on checking|keep evaluating"
+    r"|continue (on )?(to|with) the (rest|remaining|next)|keep going")
+FREEZE_RE = re.compile(r"\bfreez(e|es|ing)\b|\bfrozen\b")
+
+INTRO_RE = re.compile(
+    r"(?:^|(?<=[\s,;:.]))(if|when|whenever|in case|provided that|as long as|for any (?:payment|event|transfer|transaction|one) (?:where|in which)|in any case where|any time)\b")
+
+
+def _decision_word(w: str) -> str:
+    if w.startswith("approv"):
+        return "APPROVE"
+    if w.startswith("hold") or w == "held":
+        return "HOLD"
+    return "DECLINE"
+
+
+def extract_outcome(low: str):
+    reason = None
+    rspan = None
+    for pat, code in REASONS:
+        m = re.search(r"\b" + pat + r"\b", low)
+        if m:
+            if rspan is None or m.start() < rspan[0]:
+                reason, rspan = code, (m.start(), m.end())
+    decs = list(DECISION_RE.finditer(low))
+    if not decs:
+        raise CompileError("no decision")
+    dmatch = None
+    if rspan is not None:
+        before = [d for d in decs if d.start() < rspan[0]]
+        if before:
+            dmatch = before[-1]
+        else:
+            dmatch = min(decs, key=lambda d: d.start() - rspan[1])
+    else:
+        dmatch = decs[0]
+    decision = _decision_word(dmatch.group(1))
+    if reason is None:
+        raise CompileError("no reason")
+    freeze = bool(FREEZE_RE.search(low))
+    if STOP_TRUE_RE.search(low):
+        stop = True
+    elif STOP_FALSE_RE.search(low):
+        stop = False
+    else:
+        stop = False
+    if decision != "DECLINE":
+        freeze = False
+    return decision, reason, freeze, stop, dmatch, rspan
+
+
+OUTCOME_STRIP = [
+    r"(and\s+|,\s*)?(then\s+)?(do not|don't|dont|never)\s+(check|evaluate|look at|consider)\s+any\s+(further|more|other|later)\s+rules?",
+    r"(and\s+|,\s*)?(then\s+)?(keep (on )?checking|continue checking|carry on checking|go on checking|keep evaluating)( the rest)?( of the rules)?",
+    r"(and\s+|,\s*)?(also\s+)?freez(e|es|ing) (the|their|this|that) account",
+    r"\bonce (that|this|it) (matches|is the case|happens)\b",
+]
+
+
+def _strip_outcome_tail(s: str) -> str:
+    prev = None
+    while prev != s:
+        prev = s
+        for p in OUTCOME_STRIP:
+            s = re.sub(p, " ", s)
+        s = s.strip(" ,.;:")
+    return s
+
+
+def condition_span(low: str, dmatch, rspan) -> str:
+    d0 = dmatch.start()
+    r0 = rspan[0] if rspan else d0
+    out_start = min(d0, r0)
+    intro_before = None
+    for m in INTRO_RE.finditer(low):
+        if m.start() < out_start:
+            intro_before = intro_before or m
+        else:
+            break
+    if intro_before is not None:
+        cond = low[intro_before.end():out_start]
+        cond = re.sub(r"[\s,]*(then|treat it|mark it|count it|you should|we should|please|,)?[\s,]*$", "",
+                      cond)
+        cond = re.sub(r"[\s,]*\bthen\s*$", "", cond)
+        return _strip_outcome_tail(cond)
+    # outcome first: the condition follows an introducer after the outcome words
+    for m in INTRO_RE.finditer(low):
+        if m.start() > d0:
+            rest = low[m.end():]
+            # end of sentence
+            sm = re.search(r"\.(\s+|$)", rest)
+            cond = rest[:sm.start()] if sm else rest
+            return _strip_outcome_tail(cond)
+    # no introducer: condition is the sentence(s) before the outcome sentence
+    head = low[:out_start]
+    head = re.sub(r"(in that case|in this case|when that happens|then|if so|if that is so)[\s,]*$", "",
+                  head.strip(" ,.;:"))
+    head = head.strip(" ,.;:")
+    if head:
+        return _strip_outcome_tail(head)
+    raise CompileError("no condition")
+
+
+# ======================================================================= values
+
+ENUMS = {
+    "rail": [(r"npsb", "NPSB"), (r"beftn", "BEFTN"), (r"rtgs", "RTGS"), (r"internal(ly)?", "INTERNAL")],
+    "segment": [(r"students?", "STUDENT"), (r"salaried", "SALARIED"), (r"business(es)?", "BUSINESS"),
+                (r"elderly", "ELDERLY"), (r"expat[\s_-]famil(y|ies)", "EXPAT_FAMILY"),
+                (r"general", "GENERAL")],
+    "age_band": [(r"(18|eighteen)\s*(-|to|through|and)\s*25", "18-25"), (r"26\s*(-|to|through|and)\s*35", "26-35"),
+                 (r"36\s*(-|to|through|and)\s*45", "36-45"), (r"46\s*(-|to|through|and)\s*59", "46-59"),
+                 (r"60\s*(\+|" + KW_OPEN + "om" + KW_CLOSE + r"|or (more|older|over|above)|and (over|older|above)|plus)",
+                  "60+")],
+    "entry_mode": [(r"online", "ONLINE"), (r"(point[\s-]of[\s-]sale|pos|in[\s-]store|in person)", "POS")],
+    "verdict": [(r"fraud", "FRAUD"), (r"legit(imate)?", "LEGIT")],
+}
+
+KIND_WORDS = [
+    (r"mfs cash[\s-]?outs?|cash[\s-]?outs?|mfs withdrawals?", "MFS_CASHOUT"),
+    (r"card payments?|card transactions?|card purchases?|card charges?", "CARD_TXN"),
+    (r"bill payments?|bills?", "BILL_PAY"),
+    (r"salary credits?|salar(y|ies)", "SALARY_CREDIT"),
+    (r"incoming remittances?|remittances?", "REMITTANCE_IN"),
+    (r"analyst verdicts?", "ANALYST_VERDICT"),
+    (r"beneficiary adds?|beneficiary additions?", "BENEFICIARY_ADD"),
+    (r"password resets?", "PASSWORD_RESET"),
+    (r"device changes?", "DEVICE_CHANGE"),
+    (r"sim swaps?", "SIM_SWAP"),
+    (r"log[\s-]?ins?|sign[\s-]?ins?|login attempts?", "LOGIN"),
+    (r"transfers?", "TRANSFER"),
+]
+KIND_ALT = "|".join(f"(?:{p})" for p, _ in KIND_WORDS)
+
+
+def kinds_in(text: str) -> set:
+    found = set()
+    t = text
+    for pat, k in KIND_WORDS:
+        if re.search(r"\b(" + pat + r")\b", t):
+            found.add(k)
+            t = re.sub(r"\b(" + pat + r")\b", " ", t)
+    return found
+
+
+class Ctx:
+    """Placeholder tables for one rule."""
+
+    def __init__(self):
+        self.quotes: list[str] = []
+        self.lists: list[list] = []
+        self.parens: list[str] = []
+
+    def q(self, i):
+        return self.quotes[i]
+
+
+Q_RE = re.compile(PH_OPEN + r"q(\d+)" + PH_CLOSE)
+L_RE = re.compile(PH_OPEN + r"l(\d+)" + PH_CLOSE)
+P_RE = re.compile(PH_OPEN + r"p(\d+)" + PH_CLOSE)
+
+VALUE_ATOM = (r"(?:the (?:number|integer) -?\d+|the string " + PH_OPEN + r"q\d+" + PH_CLOSE + "|"
+              + PH_OPEN + r"q\d+" + PH_CLOSE + r"|-?\d+|true|false|null|"
+              r"npsb|beftn|rtgs|internal|online|pos|point[\s-]of[\s-]sale|elderly|students?|salaried|business|"
+              r"expat[\s_-]family|general|fraud|legit|"
+              r"(?:18|26|36|46)\s*(?:-|to)\s*(?:25|35|45|59)|60\s*\+)")
+
+
+def parse_value_atom(tok: str, ctx: Ctx):
+    tok = tok.strip()
+    m = re.fullmatch(r"the (?:number|integer) (-?\d+)", tok)
+    if m:
+        return int(m.group(1))
+    m = re.fullmatch(r"(?:the string )?" + PH_OPEN + r"q(\d+)" + PH_CLOSE, tok)
+    if m:
+        return ctx.q(int(m.group(1)))
+    if re.fullmatch(r"-?\d+", tok):
+        return int(tok)
+    if tok == "true":
+        return True
+    if tok == "false":
+        return False
+    if tok == "null":
+        return None
+    return ("enum", tok)
+
+
+def protect(cond: str, ctx: Ctx) -> str:
+    s = " " + cond + " "
+    s = s.replace("—", ":").replace("–", ":")
+    # parentheticals
+    def _p(m):
+        ctx.parens.append(m.group(1))
+        return f" {PH_OPEN}p{len(ctx.parens) - 1}{PH_CLOSE} "
+    s = re.sub(r"\(([^()]*)\)", _p, s)
+    s = re.sub(r"\bboth ends of the window (are )?included\b", " ", s)
+    s = re.sub(r"\bwith both ends included\b", " ", s)
+    # missing
+    s = re.sub(r"\b(is|are|was)\s+(either\s+)?missing\s+or\s+(is\s+)?null\b", f" {KW_OPEN}ismissing{KW_CLOSE} ", s)
+    s = re.sub(r"\b(is|are|was)\s+(either\s+)?null\s+or\s+missing\b", f" {KW_OPEN}ismissing{KW_CLOSE} ", s)
+    # empty lists / groups
+    s = re.sub(r"\b(is\s+)?(one|any) of an empty list of values(,?\s*which is never true)?",
+               f" {KW_OPEN}in{KW_CLOSE} {PH_OPEN}lempty{PH_CLOSE} ", s)
+    s = re.sub(r"\b(is\s+)?none of an empty list of values(,?\s*which is always true)?",
+               f" {KW_OPEN}notin{KW_CLOSE} {PH_OPEN}lempty{PH_CLOSE} ", s)
+    s = re.sub(r"\bcontains any of an empty list of (values|strings|words)(,?\s*ignoring case)?(,?\s*which is never true)?",
+               f" {KW_OPEN}contains{KW_CLOSE} {PH_OPEN}lempty{PH_CLOSE} ", s)
+    s = re.sub(r"\ball of an empty list of conditions( (are|is) (met|true))?(,?\s*which is always true)?",
+               f" {KW_OPEN}true{KW_CLOSE} ", s)
+    s = re.sub(r"\b(any|one) of an empty list of conditions( (is|are) (met|true))?(,?\s*which is never true)?",
+               f" {KW_OPEN}false{KW_CLOSE} ", s)
+    # comparison phrases containing "or"
+    s = re.sub(r"\bor (less|fewer|lower|earlier|smaller|below)\b", f" {KW_OPEN}ol{KW_CLOSE} ", s)
+    s = re.sub(r"\bor (more|greater|higher|larger|longer|older|above|bigger|over)\b", f" {KW_OPEN}om{KW_CLOSE} ", s)
+    # contains any
+    s = re.sub(r"\bcontains? (at least one|any one|any) of (these|the following|the words|the strings|these words|these strings|the values)?\s*(words|strings|values|phrases)?\s*,?\s*(when |while )?(ignoring|ignores|regardless of|disregarding|not counting) (the )?(upper/lower |letter )?case\s*:?",
+               f" {KW_OPEN}contains{KW_CLOSE} ", s)
+    s = re.sub(r"\b(ignoring|regardless of) (the )?case,?\s*contains? (at least one|any one|any) of (these|the following)?\s*:?",
+               f" {KW_OPEN}contains{KW_CLOSE} ", s)
+    # value lists
+    s = re.sub(r"\b(is|are|was|equals)\s+none of(\s+(these|the following|the values|these values))?\s*:?",
+               f" {KW_OPEN}notin{KW_CLOSE} ", s)
+    s = re.sub(r"\b(is|are|was|equals)\s+(not\s+)?(one|any) of(\s+(these|the following|the values|these values))?\s*:?",
+               lambda m: f" {KW_OPEN}{'notin' if m.group(2) else 'in'}{KW_CLOSE} ", s)
+
+    list_re = re.compile(
+        r"(" + KW_OPEN + r"(?:in|notin|contains)" + KW_CLOSE + r")\s+(" + VALUE_ATOM + r"(?:\s*(?:,|;)\s*(?:(?:or|and)\s+)?" + VALUE_ATOM + r"|\s+(?:or|and)\s+" + VALUE_ATOM + r")*)")
+
+    def _l(m):
+        items = re.split(r"\s*(?:,|;)\s*(?:(?:or|and)\s+)?|\s+(?:or|and)\s+", m.group(2).strip())
+        ctx.lists.append([parse_value_atom(x, ctx) for x in items if x.strip()])
+        return f" {m.group(1)} {PH_OPEN}l{len(ctx.lists) - 1}{PH_CLOSE} "
+    s = list_re.sub(_l, s)
+    # event-kind enumerations outside parentheses
+    art = r"(?:(?:an?|the)\s+)?"
+    kind_list = re.compile(r"\b" + art + r"(?:" + KIND_ALT + r")(?:\s*(?:,\s*(?:(?:or|and)\s+)?|\s+(?:or|and)\s+)" + art
+                           + r"(?:" + KIND_ALT + r"))+\b")
+
+    def _k(m):
+        ctx.parens.append(m.group(0))
+        return f" {PH_OPEN}p{len(ctx.parens) - 1}{PH_CLOSE} "
+    s = kind_list.sub(_k, s)
+    # connectors
+    s = re.sub(r"\bon top of (all |both )?(of )?(those|that|these|this|them|it)( two| three)?\b,?", " and ", s)
+    s = re.sub(r"\b(in addition|additionally|as well as|and also|and on top|also)\b,?", " and ", s)
+    s = re.sub(r"\band\s+and\b", " and ", s)
+    # group openers
+    num = r"(?:two|three|four|five|2|3|4|5)"
+    s = re.sub(r"\b(it is|it's|it is also|it's also)\s+not\s+the\s+case\s+that\b", f" {KW_OPEN}not{KW_CLOSE} ", s)
+    s = re.sub(r"\bnone of (these|the following)( " + num + r")?( things| conditions)?( (is|are) true| holds?| applies| happens)?\s*:",
+               f" {KW_OPEN}none{KW_CLOSE} ", s)
+    s = re.sub(r"\b(any one|any|at least one|one or more|either one|one) of (these|the following)( " + num + r")?( things| conditions)?( (is|are) true| holds?| applies| happens| is met)?\s*:",
+               f" {KW_OPEN}any{KW_CLOSE} ", s)
+    s = re.sub(r"\b(all|each|every one|both) of (these|the following)( " + num + r")?( things| conditions)?( (are|is) true| hold| apply| are met| come together| happen( together)?)?\s*:",
+               f" {KW_OPEN}all{KW_CLOSE} ", s)
+    s = re.sub(r"\b(all\s+)?(the\s+following\s+)?" + num + r" (things|conditions)( (are|all|both))?( (true|hold|apply|are met|come together|happen together|happen|line up|are all true))?( at once| together)?\s*:",
+               f" {KW_OPEN}all{KW_CLOSE} ", s)
+    s = re.sub(r"\ball of (these|the following)\b", f" {KW_OPEN}all{KW_CLOSE} ", s)
+    s = re.sub(r"\s+", " ", s)
+    return s.strip()
+
+
+# ======================================================================= grouping parser
+
+SEP_TOKENS = {",", ";", "and", "or", ":"}
+
+
+def tokenize(s: str) -> list[str]:
+    return re.findall(r"[,;:]|[^\s,;:]+", s)
+
+
+class Parser:
+    def __init__(self, tokens, ctx):
+        self.t = tokens
+        self.i = 0
+        self.ctx = ctx
+
+    def peek(self, k=0):
+        j = self.i + k
+        return self.t[j] if j < len(self.t) else None
+
+    def take(self):
+        tok = self.peek()
+        self.i += 1
+        return tok
+
+    def skip_commas(self):
+        while self.peek() in (",", ";"):
+            self.i += 1
+
+    def parse_list(self, stop_at_end=True):
+        """item (sep item)* with a single combinator."""
+        items = [self.parse_item()]
+        comb = None
+        while self.peek() is not None:
+            j = self.i
+            saw = None
+            while self.peek() in (",", ";", "and", "or", ":"):
+                tok = self.take()
+                if tok in ("and", "or"):
+                    if saw and saw != tok:
+                        raise CompileError("mixed and/or")
+                    saw = tok
+            if self.peek() is None:
+                break
+            if saw:
+                if comb and comb != saw:
+                    raise CompileError("mixed and/or at one level")
+                comb = saw
+            items.append(self.parse_item())
+        if len(items) == 1:
+            return items[0]
+        return {"any" if comb == "or" else "all": items}
+
+    def parse_item(self):
+        self.skip_commas()
+        tok = self.peek()
+        if tok is None:
+            raise CompileError("empty item")
+        if tok == f"{KW_OPEN}not{KW_CLOSE}":
+            self.take()
+            return {"not": self.parse_item()}
+        if tok == f"{KW_OPEN}true{KW_CLOSE}":
+            self.take()
+            return {"all": []}
+        if tok == f"{KW_OPEN}false{KW_CLOSE}":
+            self.take()
+            return {"any": []}
+        if tok in (f"{KW_OPEN}all{KW_CLOSE}", f"{KW_OPEN}any{KW_CLOSE}", f"{KW_OPEN}none{KW_CLOSE}"):
+            self.take()
+            sub = self.parse_list()
+            kind = tok[1:-1]
+            if kind == "none":
+                inner = sub if ("any" in sub or "all" in sub) else {"any": [sub]}
+                if "all" in inner:
+                    inner = {"any": inner["all"]}
+                return {"not": inner}
+            if "all" in sub or "any" in sub:
+                children = sub.get("all", sub.get("any"))
+                # a list opener fixes the combinator, whatever separator was spoken
+                if ("any" in sub and kind == "all") or ("all" in sub and kind == "any"):
+                    if not self._is_group_list(sub):
+                        pass
+                return {kind: children}
+            return {kind: [sub]}
+        if tok == "both":
+            self.take()
+            a = self.parse_item()
+            self._expect("and")
+            b = self.parse_item()
+            return {"all": [a, b]}
+        if tok == "either":
+            self.take()
+            items = [self.parse_item()]
+            while True:
+                self.skip_commas()
+                if self.peek() == "or":
+                    self.take()
+                    items.append(self.parse_item())
+                    break
+                nxt = self.peek()
+                if nxt is None or nxt in ("and",):
+                    break
+                items.append(self.parse_item())
+            return {"any": items}
+        return self.parse_leaf()
+
+    def _is_group_list(self, sub):
+        return True
+
+    def _expect(self, word):
+        self.skip_commas()
+        if self.peek() != word:
+            raise CompileError(f"expected {word}")
+        self.take()
+
+    def parse_leaf(self):
+        words = []
+        while self.peek() is not None and self.peek() not in SEP_TOKENS:
+            words.append(self.take())
+        if not words:
+            raise CompileError("empty leaf")
+        return compile_leaf(" ".join(words), self.ctx)
+
+
+# ======================================================================= leaves
+
+NUM = r"(-?\d+)"
+OL = KW_OPEN + "ol" + KW_CLOSE
+OM = KW_OPEN + "om" + KW_CLOSE
+
+
+def _expand(text: str, ctx: Ctx) -> str:
+    """Text with parentheticals put back (for keyword detection)."""
+    return P_RE.sub(lambda m: " " + ctx.parens[int(m.group(1))] + " ", text)
+
+
+def _find_window(text: str):
+    pats = [
+        r"\b(?:in|within|during|over|across|for)?\s*the\s+(?:last\s+|past\s+|previous\s+|preceding\s+|prior\s+)?(\d+)\s+minutes?\s+(?:before|prior to|leading up to|preceding|ahead of|up to)\b(?:\s+(?:this|the|it|that)\b(?:\s+(?:one|event|payment|transfer|transaction|cash[\s-]?out|login|attempt|card payment|bill payment|current one|current event|request))?)?",
+        r"\b(?:in|within|during|over|across|for)\s+the\s+(?:last|past|previous|preceding|prior)\s+(\d+)\s+minutes?\b",
+    ]
+    for p in pats:
+        m = re.search(p, text)
+        if m:
+            return int(m.group(1)), text[:m.start()] + f" {KW_OPEN}win{KW_CLOSE} " + text[m.end():]
+    return None, text
+
+
+INCLUDE_RE = re.compile(
+    r"(including (this|the current|the present) (one|event|payment|transfer|transaction|cash[\s-]?out)"
+    r"|(this|the current) (one|event|payment|transfer|transaction|cash[\s-]?out)( itself)? (also |too )?(counts|included|is included|is counted)"
+    r"|counting (this|the current) (one|event|payment|transfer|transaction|cash[\s-]?out)"
+    r"|(this|the current) (one|event|payment|transfer|transaction|cash[\s-]?out) included"
+    r"|and this (one|event|payment|transfer|transaction|cash[\s-]?out)"
+    r"|this (one|event|payment|transfer|transaction|cash[\s-]?out) as well"
+    r"|plus this (one|event|payment|transfer|transaction|cash[\s-]?out)"
+    r"|including the current|including this|this one included|this one counts|also counts|counts too|as well as this)")
+EXCLUDE_RE = re.compile(r"not counting this|excluding this|this one (does not|doesn't) count|without this one")
+
+
+def _operator(text: str, ctx: Ctx):
+    """Find (op, value, rest_text). Returns op None if no comparison."""
+    t = text
+    m = re.search(KW_OPEN + r"ismissing" + KW_CLOSE, t)
+    if m:
+        return "is_missing", None, t[:m.start()] + " " + t[m.end():]
+    m = re.search(KW_OPEN + r"(in|notin|contains)" + KW_CLOSE + r"\s*" + PH_OPEN + r"l(\d+|empty)" + PH_CLOSE, t)
+    if m:
+        op = {"in": "in", "notin": "not_in", "contains": "contains_any"}[m.group(1)]
+        lst = [] if m.group(2) == "empty" else ctx.lists[int(m.group(2))]
+        return op, lst, t[:m.start()] + " " + t[m.end():]
+    m = re.search(KW_OPEN + r"(in|notin|contains)" + KW_CLOSE + r"\s*(.+)$", t)
+    if m:  # single unprotected value
+        op = {"in": "in", "notin": "not_in", "contains": "contains_any"}[m.group(1)]
+        return op, [parse_value_atom(m.group(2), ctx)], t[:m.start()]
+    # numeric comparisons
+    num_tail = r"(?:\s+(?:taka|tk|bdt|minutes?|mins?|times?|days?|hours?|percent|per cent|%|ago|payments?|transfers?|logins?|attempts?|cash[\s-]?outs?|events?|people|customers?|devices?|agents?|accounts?|senders?|different|distinct|or so|full|whole))*"
+    pats = [
+        (r"(?:the (?:number|integer) )?" + NUM + num_tail + r"\s*" + OL, "lte"),
+        (r"(?:the (?:number|integer) )?" + NUM + num_tail + r"\s*" + OM, "gte"),
+        (r"\b(?:is |are |was |were |has been |have been |of |made |sent |had )?(?:at least|no less than|not less than|no fewer than|not fewer than|a minimum of|minimum of)\s+(?:the (?:number|integer) )?" + NUM, "gte"),
+        (r"\b(?:is |are |was |were |of )?(?:at most|no more than|not more than|a maximum of|maximum of|no greater than|not greater than|no higher than)\s+(?:the (?:number|integer) )?" + NUM, "lte"),
+        (r"\b(?:is |are |was |were |of )?(?:more than|greater than|higher than|larger than|bigger than|over|above|exceeds?|exceeding)\s+(?:the (?:number|integer) )?" + NUM, "gt"),
+        (r"\b(?:is |are |was |were |of )?(?:less than|fewer than|lower than|smaller than|under|below)\s+(?:the (?:number|integer) )?" + NUM, "lt"),
+    ]
+    for p, op in pats:
+        m = re.search(p, t)
+        if m:
+            return op, int(m.group(1)), t[:m.start()] + f" {KW_OPEN}val{KW_CLOSE} " + t[m.end():]
+    # neq / eq with a value atom
+    m = re.search(r"\b(?:is|was|are)\s+(?:not equal to|not the same as|different from|something other than|anything other than|other than)\s+(" + VALUE_ATOM + r")\s*$", t) \
+        or re.search(r"\b(?:does not|doesn't|do not|don't) (?:equal|match)\s+(" + VALUE_ATOM + r")\s*$", t)
+    if m:
+        return "neq", parse_value_atom(m.group(1), ctx), t[:m.start()]
+    m = re.search(r"\b(?:is|was|are)\s+(?:equal to|exactly|the same as|set to)\s+(" + VALUE_ATOM + r")\s*$", t) \
+        or re.search(r"\b(?:equals?|matches|reads|says)\s+(?:exactly\s+)?(" + VALUE_ATOM + r")\s*$", t) \
+        or re.search(r"\b(?:is|was|are|were)\s+(" + VALUE_ATOM + r")\s*$", t)
+    if m:
+        return "eq", parse_value_atom(m.group(1), ctx), t[:m.start()]
+    return None, None, t
+
+
+def _key_of(text: str):
+    if re.search(r"\b(same|this|that|the) card\b|\bcard'?s?\b(?! payments?| transactions?| purchases?)", text) and \
+            re.search(r"\bsame card\b|\bthis card\b|\bthe card\b|\bwith the card\b|\bon the card\b", text):
+        return "card"
+    if re.search(r"\b(same|this|that|the) device\b|\bon (the|this) device\b", text):
+        return "device"
+    if re.search(r"\b(same|this|that|the) (payee|recipient|receiving|beneficiary|destination)\b|\bpayee'?s? account\b|\bto (the|this) payee\b", text):
+        return "payee"
+    if re.search(r"\b(same|this|that|the|their|its|own) account\b|\bfrom the account\b", text):
+        return "account"
+    if re.search(r"\b(same|this|that|the) customer\b|\bthey\b|\bthe customer'?s\b|\bcustomer\b", text):
+        return "customer"
+    return None
+
+
+def _feature(text: str, ctx: Ctx, window):
+    """Map a history phrase to a feature keyword. Returns name or None or 'UNKNOWN'."""
+    full = _expand(text, ctx)
+    kinds = kinds_in(full)
+    filt = None
+    if re.search(r"\bfail(ed|s|ing|ure|ures)?\b|\bunsuccessful\b|\bwrong password\b|\bdid not (work|succeed)\b|\bdidn't (work|succeed)\b", full):
+        filt = "failed"
+        kinds.add("LOGIN")
+    elif re.search(r"\bsuccessful(ly)?\b|\bsucceeded\b|\bworked\b", full) and re.search(r"log", full):
+        filt = "success"
+        kinds.add("LOGIN")
+    if re.search(r"\blog(ged)? ?in\b|\bsigned in\b", full):
+        kinds.add("LOGIN")
+    if re.search(r"\bsim\b.*\b(swap|swapped|replaced|changed)\b|\b(swap|swapped|replaced|changed)\b.*\bsim\b", full):
+        kinds.add("SIM_SWAP")
+    if re.search(r"\bpassword\b.*\breset\b|\breset\b.*\bpassword\b", full):
+        kinds.add("PASSWORD_RESET")
+    if re.search(r"\bdevice change|\bchanged (their |the )?device|\bmoved (the account |their account )?(from .* )?to a new device|\bnew device\b|\bswitched devices?\b", full):
+        kinds.add("DEVICE_CHANGE")
+    if re.search(r"\boutgoing payments?\b", full) and not kinds & {"TRANSFER", "MFS_CASHOUT", "CARD_TXN", "BILL_PAY"}:
+        kinds |= {"TRANSFER", "MFS_CASHOUT", "CARD_TXN", "BILL_PAY"}
+    if re.search(r"\bcashed out\b|\bcash out\b", full):
+        kinds.add("MFS_CASHOUT")
+    if "DEVICE_CHANGE" in kinds and re.search(r"\bnew device\b", full) and len(kinds) > 1:
+        kinds.discard("LOGIN") if filt is None else None
+
+    if re.search(r"\b(largest|biggest|highest|maximum|max|single largest|largest single)\b", full):
+        measure = "max"
+    elif re.search(r"\b(different|distinct|separate|unique)\b", full):
+        measure = "distinct"
+    elif re.search(r"\b(total|sum|combined|in all|altogether|add(ed)? up|adds up|summed|together)\b", full) and \
+            re.search(r"\bamounts?\b|\btaka\b|\bsum\b|\btotal\b", full):
+        measure = "sum"
+    elif re.search(r"\bmemo\b|\bnote\b|\bmessage\b|\bmethod\b|\bhow .* reset\b|\bwhich device\b|\bdevice (they|the customer) (moved|switched|changed) to\b|\bnew device (id|was|is)\b|\bthe new device\b", full) and \
+            re.search(r"\b(latest|last|most recent|previous|newest)\b", full) and window is None:
+        measure = "latest"
+    elif re.search(r"\bminutes?\b", full) and window is None and re.search(
+            r"\b(since|ago|passed|elapsed|gone by|have passed|has passed|how long)\b", full):
+        measure = "since"
+    else:
+        measure = "count"
+
+    # distinct target -> fix the key
+    key = None
+    dfield = None
+    if measure == "distinct":
+        if re.search(r"\bagents?\b", full):
+            dfield, key = "agent_id", "account"
+        elif re.search(r"\b(different|distinct|separate|unique) (customers|people|persons|users)\b|\bcustomers\b|\bpeople\b", full):
+            dfield, key = "customer.id", "device"
+        elif re.search(r"\b(different|distinct|separate|unique) devices\b|\bdevices\b", full):
+            dfield, key = "device_id", "customer"
+        elif re.search(r"\b(sender|sending|source|paying|payer|different) accounts?\b|\bsenders\b|\bpayers\b|\baccounts\b", full):
+            dfield, key = "account_id", "payee"
+    else:
+        key = _key_of(re.sub(r"\b(new|old) device\b", " ", full))
+        if "CARD_TXN" in kinds and re.search(r"\bcard\b(?! payments?| transactions?| purchases?| charges?)", full):
+            key = "card"
+
+    if measure == "count" and re.search(r"\b(at most|no more than|of|for|worth|under|not more than)?\s*100\s*(taka)?\s*(" + OL + r"|or less)", full) and "CARD_TXN" in kinds:
+        filt = "small_card"
+    if re.search(r"\b(at most|no more than)\s+100\b", full) and "CARD_TXN" in kinds and measure == "count":
+        filt = "small_card"
+    if re.search(r"\b10000\s*(taka)?\s*" + OM + r"|\bat least 10000\b|\bno less than 10000\b", full) and measure == "count":
+        filt = "big"
+    if re.search(r"\bnever paid\b|\bnew payees?\b|\bnot paid before\b|\bfirst time\b|\bhas never paid\b|\bhad never paid\b|\bfirst[\s_]seen\b", full) and measure == "sum":
+        filt = "new_payee"
+
+    inc = bool(INCLUDE_RE.search(full)) and not EXCLUDE_RE.search(full)
+
+    cands = []
+    for name, sp in SPECS.items():
+        if sp.measure != measure:
+            continue
+        if kinds and set(sp.kinds) != kinds:
+            continue
+        if (sp.window or None) != window:
+            continue
+        if sp.filt != filt:
+            continue
+        if measure == "distinct" and dfield and sp.field != dfield:
+            continue
+        cands.append((name, sp))
+    if not cands:
+        return "UNKNOWN"
+    if len(cands) > 1 and key:
+        k2 = [c for c in cands if c[1].key == key]
+        if k2:
+            cands = k2
+    if len(cands) > 1:
+        k3 = [c for c in cands if c[1].include_current == inc]
+        if k3:
+            cands = k3
+    if len(cands) > 1:
+        return "AMBIG"
+    name, sp = cands[0]
+    if key and sp.key != key and measure != "distinct":
+        # e.g. failed logins of the same device vs of the customer
+        alt = [n for n, s in SPECS.items() if s.measure == measure and set(s.kinds) == set(sp.kinds)
+               and s.window == sp.window and s.filt == sp.filt and s.key == key]
+        if alt:
+            return alt[0]
+        if key in ("card", "device", "payee"):
+            return "UNKNOWN"
+    return name
+
+
+def _enum_value(fact, raw):
+    """Map an ('enum', words) value to the published enum for that fact."""
+    field = fact.split(".")[-1]
+    table = ENUMS.get(field)
+    if field == "type":
+        for pat, k in KIND_WORDS:
+            if re.fullmatch(r"(an?\s+)?(" + pat + r")", raw):
+                return k
+    if table:
+        for pat, v in table:
+            if re.fullmatch(r"(an?\s+|the\s+)?(" + pat + r")(\s+(customers?|ones?|transfers?|rail))?", raw):
+                return v
+    return raw.upper()
+
+
+def _fix_value(fact, v):
+    if isinstance(v, tuple) and v and v[0] == "enum":
+        return _enum_value(fact, v[1])
+    if isinstance(v, list):
+        return [_fix_value(fact, x) for x in v]
+    return v
+
+
+def _event_field(subj: str, full: str, op, value):
+    """Map a plain-event phrase to an event.* keyword (or built-in)."""
+    s = full
+    has_str = isinstance(value, str) or (isinstance(value, list) and any(isinstance(x, str) for x in value))
+    if re.search(r"\bmemo\b|\bnote\b|\bmessage\b|\bremarks?\b|\breference text\b|\bfree text\b", s):
+        return "event.memo"
+    if re.search(r"\bconfirmed\b.*\bfraud|\bfraudster\b", s):
+        return "counterparty.confirmed_fraud"
+    if re.search(r"\bbeneficiary\b|\bsaved (the )?payee\b|\badded (this|the) payee\b|\bsaved (it|them|this payee)\b", s) and re.search(r"\bminutes?\b", s):
+        return "counterparty.mins_since_beneficiary_add"
+    if re.search(r"\bfirst paid\b|\bfirst (sent|paid) (money )?to\b|\bfirst payment to\b", s) and re.search(r"\bdays?\b", s):
+        return "counterparty.first_seen_days"
+    if re.search(r"\bnever (paid|sent|transferred)\b|\bnew payee\b|\bnot paid (them|this payee|before)\b|\bhas not paid\b|\bhasn't paid\b|\bfirst time\b", s):
+        return "counterparty.is_new"
+    if re.search(r"\bper ?cent\b|%|\bpercentage\b", s) and re.search(r"\bmonthly\b|\baverage\b", s):
+        return "txn.amount_pct_of_monthly_avg"
+    if re.search(r"\bbalance\b|\bcould still spend\b|\bcan still spend\b|\bavailable\b|\bleft to spend\b", s):
+        return "account.balance"
+    if re.search(r"\bhour\b|\bo'clock\b", s):
+        return "txn.hour"
+    if re.search(r"\bhome\b|\busual (city|district|place|location)\b", s):
+        if has_str:
+            return "event.customer.home_geo"
+        return "txn.geo_is_home"
+    if re.search(r"\baverage monthly\b|\bmonthly average\b|\bavg monthly\b|\bmonthly outgoing\b", s):
+        return "event.customer.avg_monthly_out"
+    if re.search(r"\bage band\b|\baged\b|\bage group\b|\bage bracket\b|\bage\b(?! of the account)", s) and not re.search(r"\baccount age\b|\baccount'?s? age\b|\bopened\b", s):
+        return "event.customer.age_band"
+    if re.search(r"\bsegment\b", s) or (op in ("eq", "neq", "in", "not_in") and _is_enum_of(value, "segment")):
+        return "event.customer.segment"
+    if re.search(r"\bopened\b|\baccount age\b|\baccount'?s? age\b|\baccount is .* days old\b|\bdays old\b|\bdays since the (customer'?s? )?account\b", s):
+        return "event.customer.account_age_days"
+    if re.search(r"\blast active\b|\binactive\b|\blast activity\b|\bsince .* active\b|\bdormant for\b|\bwas last seen\b", s):
+        return "event.customer.last_active_days"
+    if re.search(r"\brail\b|\bsent by\b|\bsent (over|via|through|on)\b|\bover (npsb|beftn|rtgs)\b|\bvia (npsb|beftn|rtgs)\b", s) or \
+            (op in ("eq", "neq", "in", "not_in") and _is_enum_of(value, "rail")):
+        return "event.rail"
+    if re.search(r"\bentry mode\b|\bonline\b|\bpoint[\s-]of[\s-]sale\b|\bpos\b|\bin person\b|\bin[\s-]store\b", s):
+        return "event.entry_mode"
+    if re.search(r"\bmerchant\b", s):
+        if re.search(r"\bcountry\b|\bbased\b|\blocated\b", s):
+            return "event.merchant.country"
+        if re.search(r"\bcategory\b|\bsells?\b|\bkind of\b|\btype of\b|\bbusiness\b", s):
+            return "event.merchant.category"
+        return "event.merchant.id"
+    if re.search(r"\bbill(er)?\b", s):
+        return "event.biller_category"
+    if re.search(r"\bagent\b", s):
+        return "event.agent_id"
+    if re.search(r"\bsource country\b|\bcame from\b|\bsent from\b|\bcountry\b", s) and re.search(r"\bremittance\b|\bcountry\b", s):
+        return "event.source_country"
+    if re.search(r"\bsalary\b|\bemployer\b|\bpaid the salary\b|\bsource\b", s):
+        return "event.source"
+    if re.search(r"\bpayee'?s? bank\b|\bbank of the payee\b|\breceiving bank\b|\bpayee .*\bbank\b|\bbank\b", s):
+        return "event.counterparty.bank"
+    if re.search(r"\bpayee'?s? name\b|\bname of the payee\b|\bpayee is (called|named)\b|\bname\b", s):
+        return "event.counterparty.name"
+    if re.search(r"\bpayee'?s? account\b|\bpayee account\b|\breceiving account\b|\bdestination account\b", s):
+        return "event.counterparty.account_id"
+    if re.search(r"\bcard\b", s) and has_str:
+        return "event.card_id"
+    if re.search(r"\bdevice\b", s) and has_str:
+        return "event.device_id"
+    if re.search(r"\b(city|district|place|location|geo|made from|made in|happened in|from where)\b", s):
+        return "event.geo"
+    if re.search(r"\bamount\b|\btaka\b|\bsum of the payment\b|\bpayment is for\b|\bfor \S+ taka\b", s):
+        return "event.amount"
+    if re.search(r"\bcustomer'?s? id\b|\bcustomer id\b|\bcustomer identifier\b", s):
+        return "event.customer.id"
+    if re.search(r"\baccount id\b|\baccount number\b|\bown account\b", s):
+        return "event.account_id"
+    if re.search(r"\bevent type\b|\btype of (event|payment)\b|\bkind of (event|payment)\b", s):
+        return "event.type"
+    if re.search(r"\bverdict\b", s):
+        return "event.verdict"
+    if re.search(r"\bmethod\b", s):
+        return "event.method"
+    return None
+
+
+def _is_enum_of(value, field):
+    vals = value if isinstance(value, list) else [value]
+    ok = False
+    for v in vals:
+        if isinstance(v, tuple) and v and v[0] == "enum":
+            for pat, _ in ENUMS.get(field, []):
+                if re.fullmatch(r"(an?\s+|the\s+)?(" + pat + r")(\s+\w+)?", v[1]):
+                    ok = True
+    return ok
+
+
+ASSERTIONS = [
+    # (regex on the leaf, fact, value)
+    (r"\b(it'?s|it is|this is|the event is|the payment is|is) (an? )?(transfer|mfs cash[\s-]?out|cash[\s-]?out|card payment|bill payment)\b(?! (to|of|from|for|made|sent|worth))", "event.type", None),
+]
+
+
+def compile_leaf(text: str, ctx: Ctx) -> dict:
+    raw = text.strip()
+    window, t = _find_window(raw)
+    op, value, rest = _operator(t, ctx)
+    full = _expand(t, ctx)
+
+    looks_history = window is not None or re.search(
+        r"\b(number of|how many|times|largest|biggest|highest|total|sum|different|distinct|latest|most recent|last)\b"
+        r"|\bminutes? (since|ago)\b|\bminutes? (have|has) passed\b|\bswapped\b|\breset\b|\bchanged (their |the )?device\b|\bmoved\b",
+        full) is not None
+
+    fact = None
+    if op is None and window is None:
+        # boolean assertions and enum statements
+        fact, value2 = _assertion(full, ctx)
+        if fact:
+            return {"fact": fact, "op": "eq", "value": value2}
+
+    if looks_history:
+        f = _feature(t, ctx, window)
+        if f not in ("UNKNOWN", "AMBIG", None):
+            fact = f
+        elif window is not None or re.search(r"\bnumber of\b|\bhow many\b|\bdifferent\b|\bdistinct\b", full):
+            ef = None if window is not None else _event_field(rest, _expand(rest, ctx), op, value)
+            fact = ef or ("unknown:" + re.sub(r"\s+", "_", raw)[:60])
+    if fact is None:
+        fact = _event_field(rest, _expand(rest, ctx), op, value)
+    if fact is None and looks_history:
+        f = _feature(t, ctx, window)
+        if f not in ("UNKNOWN", "AMBIG", None):
+            fact = f
+    if fact is None:
+        if op is None:
+            raise CompileError(f"unparsed leaf: {raw}")
+        fact = "unknown:" + re.sub(r"\s+", "_", raw)[:60]
+    if op is None:
+        # bare boolean statement about a boolean fact
+        if fact in ("counterparty.is_new", "counterparty.confirmed_fraud", "txn.geo_is_home"):
+            neg = re.search(r"\b(not|never)\b", full) and fact != "counterparty.is_new"
+            return {"fact": fact, "op": "eq", "value": not neg}
+        raise CompileError(f"no operator: {raw}")
+    value = _fix_value(fact, value)
+    if fact == "event.customer.age_band" and isinstance(value, int):
+        # "aged 60 or more" is the enum "60+", not a number
+        if value == 60 and op == "gte":
+            return {"fact": fact, "op": "eq", "value": "60+"}
+    return {"fact": fact, "op": op, "value": value}
+
+
+def _assertion(full: str, ctx: Ctx):
+    s = full
+    m = re.search(r"\baged\s+(18\s*(?:-|to)\s*25|26\s*(?:-|to)\s*35|36\s*(?:-|to)\s*45|46\s*(?:-|to)\s*59|60\s*(?:\+|" + OM + r"|or older|or over|and over|and older|plus))", s)
+    if m:
+        return "event.customer.age_band", _enum_value("event.customer.age_band", m.group(1).strip())
+    if re.search(r"\bconfirmed\b.*\bfraud", s):
+        return "counterparty.confirmed_fraud", True
+    if re.search(r"\bnever (paid|sent|transferred)\b|\bnew payee\b|\bhas not paid\b|\bhasn't paid\b|\bnot paid .* before\b|\bfor the first time\b", s):
+        return "counterparty.is_new", True
+    if re.search(r"\b(made|happening|happens|done|sent|initiated|is|was)\b.*\b(from|in|at)\b.*\b(home|usual)\b", s):
+        return "txn.geo_is_home", True
+    for field, fact in (("rail", "event.rail"), ("segment", "event.customer.segment"), ("entry_mode", "event.entry_mode")):
+        for pat, v in ENUMS[field]:
+            if field == "rail":
+                if re.search(r"\b(sent|made|going|goes|paid|transferred)?\s*(by|over|via|through|on|using)\s+(the\s+)?" + pat + r"\b", s) or \
+                        re.search(r"\bis an? " + pat + r" transfer\b|\b" + pat + r" transfer\b|\bthe rail is " + pat + r"\b", s):
+                    return fact, v
+            elif field == "segment":
+                if re.search(r"\b(customer|they|the customer)\b.*\b(is|are)\s+(an?\s+)?" + pat + r"\b|\b" + pat + r" customers?\b", s):
+                    return fact, v
+            else:
+                if re.search(r"\b(made|used|paid|done|happens|is|was)\b.*\b" + pat + r"\b|\b" + pat + r" (payment|purchase|transaction)\b", s):
+                    return fact, v
+    m = re.search(r"\b(?:it'?s|it is|this is|the event is|the payment is|is) (?:an? )?(mfs cash[\s-]?out|cash[\s-]?out|card payment|bill payment|transfer)\b", s)
+    if m:
+        return "event.type", _enum_value("event.type", m.group(1))
+    return None, None
+
+
+# ======================================================================= rule / ruleset
+
+def normalise(text: str) -> str:
+    t = text.replace("“", '"').replace("”", '"').replace("‘", "'").replace("’", "'")
+    t = t.replace(" ", " ")
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def compile_rule_text(text: str) -> dict:
+    ctx = Ctx()
+    t = normalise(text)
+
+    def _q(m):
+        ctx.quotes.append(m.group(1))
+        return f"{PH_OPEN}q{len(ctx.quotes) - 1}{PH_CLOSE}"
+    t = re.sub(r'"([^"]*)"', _q, t)
+    low = t.lower()
+    decision, reason, freeze, stop, dmatch, rspan = extract_outcome(low)
+    cond_text = condition_span(low, dmatch, rspan)
+    prot = protect(cond_text, ctx)
+    tokens = tokenize(prot)
+    p = Parser(tokens, ctx)
+    when = p.parse_list()
+    if p.peek() is not None:
+        raise CompileError("trailing tokens")
+    return {"when": when, "then": {"decision": decision, "reason": reason, "freeze": freeze},
+            "stop": stop}
+
+
+_CACHE: dict[str, dict] = {}
+
+
+def has_unknown(cond) -> bool:
+    if "all" in cond or "any" in cond:
+        return any(has_unknown(c) for c in cond.get("all", cond.get("any", [])))
+    if "not" in cond:
+        return has_unknown(cond["not"])
+    return cond["fact"].startswith("unknown:")
+
+
+async def compile_one(text: str) -> dict:
+    if text in _CACHE:
+        return _CACHE[text]
+    det = None
+    err = None
+    try:
+        det = compile_rule_text(text)
+    except Exception as exc:  # noqa
+        err = exc
+    from . import llm
+    if llm.enabled() and (det is None or has_unknown(det["when"])):
+        try:
+            res = await llm.compile_rule(text)
+            if res is not None:
+                if det is not None:
+                    # the deterministic outcome words are exact
+                    res["then"] = det["then"]
+                    res["stop"] = det["stop"]
+                det = res
+        except Exception:  # noqa
+            pass
+    if det is None:
+        raise CompileError(str(err))
+    _CACHE[text] = det
+    return det
+
+
+async def compile_ruleset(rs: dict):
+    """Returns (LiveRules, ok)."""
+    from .engine import LiveRules
+    rules = []
+    try:
+        enabled = [r for r in rs["rules"] if r["enabled"]]
+        results = await asyncio.gather(*(compile_one(r["text"]) for r in enabled),
+                                       return_exceptions=True)
+        for r, res in zip(enabled, results):
+            if isinstance(res, Exception):
+                # One unreadable rule must not sink the whole ruleset: it never matches.
+                print(f"[compile] rule {r['id']} failed: {res}", flush=True)
+                continue
+            rules.append({"id": r["id"], "priority": r["priority"], "enabled": True, **res})
+    except Exception as exc:  # noqa
+        print(f"[compile] ruleset failed: {exc}", flush=True)
+        return None, False
+    return LiveRules(rs["default"], rules, rs.get("version", "")), True
