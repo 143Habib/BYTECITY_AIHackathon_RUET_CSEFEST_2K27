@@ -361,7 +361,7 @@ def protect(cond: str, ctx: Ctx) -> str:
                r" \1 ", s)
     s = re.sub(r",\s*((?:with|and) " + cur + r" (?:also )?(?:included|counted))\s*" + APPOS_END, r" \1 ", s)
     s = re.sub(r",\s*(?=whose (?:time|ts|timestamp)\b)", " ", s)
-    s = re.sub(r",\s*((?:not counting|excluding|without counting|leaving out) (?:this|the current) (?:one|event|payment|transfer|transaction|cash[\s-]?out))\s*" + APPOS_END, r"  ", s)
+    s = re.sub(r",\s*((?:not counting|excluding|without counting|leaving out) (?:this|the current) (?:one|event|payment|transfer|transaction|cash[\s-]?out))\s*" + APPOS_END, r" \1 ", s)
     s = re.sub(r",\s*((?:including|counting|plus) (?:this|the current|the present) (?:one|event|payment|transfer|transaction|cash[\s-]?out|card payment|bill payment)(?: too| as well| itself)?|this one included|this one counts too)\s*" + APPOS_END,
                r" \1 ", s)
     s = re.sub(r",\s*((?:in|within|during|over|across) the (?:last |past |previous |preceding )?\d+ minutes?)", r" \1", s)
@@ -559,7 +559,7 @@ INCLUDE_RE = re.compile(
     r"|this (one|event|payment|transfer|transaction|cash[\s-]?out) as well"
     r"|plus this (one|event|payment|transfer|transaction|cash[\s-]?out)"
     r"|including the current|including this|this one included|this one counts|also counts|counts too|as well as this)")
-EXCLUDE_RE = re.compile(r"not counting this|excluding this|this one (does not|doesn't) count|without this one")
+EXCLUDE_RE = re.compile(r"not counting (?:this|the current)|excluding (?:this|the current)|without counting (?:this|the current)|leaving out (?:this|the current)|this one (does not|doesn't) count|without this one")
 
 
 def _operator(text: str, ctx: Ctx):
@@ -740,6 +740,9 @@ def _feature(text: str, ctx: Ctx, window):
     if len(cands) > 1:
         return "AMBIG"
     name, sp = cands[0]
+    # the text says whether this event counts; a feature that counts it the other way is a different quantity
+    if (inc and not sp.include_current) or (EXCLUDE_RE.search(full) and sp.include_current):
+        return "UNKNOWN"
     if key and sp.key != key and measure != "distinct":
         # e.g. failed logins of the same device vs of the customer
         alt = [n for n, s in SPECS.items() if s.measure == measure and set(s.kinds) == set(sp.kinds)
