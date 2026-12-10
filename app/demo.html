@@ -1,88 +1,257 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Night Watch · live demo</title>
-<style>
-  :root {
-    --bg: #0b1020; --panel: #121933; --panel2: #18213f; --line: #26305a; --text: #e6e9f5; --muted: #8f98bd;
-    --ok: #2fbf71; --hold: #f2a93b; --bad: #ef5a5a; --ack: #7c86b0; --accent: #7aa2ff;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
-  header { display: flex; align-items: center; gap: 16px; padding: 18px 28px; border-bottom: 1px solid var(--line); }
-  header h1 { font-size: 19px; margin: 0; letter-spacing: .3px; }
-  header .sub { color: var(--muted); }
-  .pill { margin-left: auto; padding: 4px 10px; border-radius: 99px; background: var(--panel2); color: var(--muted); font-size: 12px; }
-  .pill.up { color: var(--ok); }
-  main { display: grid; grid-template-columns: minmax(340px, 440px) 1fr; gap: 20px; padding: 20px 28px; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
-  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 0 0 12px; }
-  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-  .tabs button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 11px; cursor: pointer; font: inherit; }
-  .tabs button.on { border-color: var(--accent); color: var(--accent); }
-  .desc { color: var(--muted); margin: 0 0 14px; }
-  .rule { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; background: var(--panel2); }
-  .rule .meta { display: flex; gap: 8px; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
-  .rule .meta b { color: var(--text); }
-  textarea { width: 100%; min-height: 62px; resize: vertical; background: transparent; color: var(--text); border: 0; font: inherit; outline: none; }
-  .row { display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
-  label.chk { color: var(--muted); display: flex; gap: 6px; align-items: center; cursor: pointer; }
-  .run { background: var(--accent); color: #0b1020; border: 0; border-radius: 8px; padding: 9px 18px; font: 600 14px system-ui, sans-serif; cursor: pointer; }
-  .run:disabled { opacity: .5; cursor: wait; }
-  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
-  .stat { background: var(--panel2); border-radius: 8px; padding: 10px; }
-  .stat .n { font-size: 20px; font-weight: 700; }
-  .stat .l { color: var(--muted); font-size: 12px; }
-  .ev { display: grid; grid-template-columns: 38px 1fr auto; gap: 12px; align-items: start; padding: 11px 0; border-top: 1px solid var(--line); }
-  .ev:first-child { border-top: 0; }
-  .seq { color: var(--muted); font-variant-numeric: tabular-nums; padding-top: 2px; }
-  .what { font-weight: 600; }
-  .detail { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
-  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-  .tag { font-size: 11.5px; padding: 2px 7px; border-radius: 5px; background: var(--panel2); color: var(--muted); border: 1px solid var(--line); }
-  .tag.r { color: var(--text); }
-  .tag.f { color: var(--bad); border-color: #5a2a33; }
-  .badge { font: 700 12px system-ui, sans-serif; padding: 4px 10px; border-radius: 6px; letter-spacing: .5px; min-width: 76px; text-align: center; }
-  .APPROVE { background: #143a28; color: var(--ok); } .HOLD { background: #3d2d12; color: var(--hold); }
-  .DECLINE { background: #3d1717; color: var(--bad); } .ACK, .ERROR { background: #1f2647; color: var(--ack); }
-  .ERROR { color: var(--bad); }
-  details { margin-top: 6px; } summary { color: var(--accent); cursor: pointer; font-size: 12px; }
-  pre { background: #0a0f1f; border: 1px solid var(--line); border-radius: 6px; padding: 8px; font-size: 11.5px; overflow: auto; max-height: 220px; margin: 6px 0 0; }
-  .empty { color: var(--muted); padding: 30px 0; text-align: center; }
-  .bal { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; text-align: right; margin-top: 4px; }
-  footer { color: var(--muted); font-size: 12px; padding: 0 28px 24px; }
-  code { background: var(--panel2); padding: 1px 5px; border-radius: 4px; }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Night Watch | Decision simulator</title>
+  <style>
+    :root {
+      --page: #f5f5ef;
+      --surface: #fffefa;
+      --ink: #182723;
+      --muted: #56635d;
+      --line: #dedfd6;
+      --soft: #eeefe7;
+      --accent: #236653;
+      --accent-dark: #174b3d;
+      --accent-soft: #e8f0e8;
+      --approve: #236653;
+      --approve-bg: #e9f2ea;
+      --hold: #795715;
+      --hold-bg: #f8efd6;
+      --decline: #9e3a33;
+      --decline-bg: #f9ebe7;
+      --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); background: var(--page); font: 14px/1.55 var(--sans); }
+    button, input, textarea { font: inherit; }
+    button { color: inherit; }
+    a { color: inherit; }
+    button:focus-visible, a:focus-visible, textarea:focus-visible, summary:focus-visible, input:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+    }
+    button:disabled { cursor: default; }
+    .frame { width: min(100% - 80px, 1280px); margin-inline: auto; }
+
+    .masthead { background: #172b25; color: #fffdf5; }
+    .masthead-inner { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 68px; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-mark {
+      display: grid; width: 36px; height: 36px; place-items: center; flex: none;
+      border: 1px solid #729387; border-radius: 50%; color: #e4efdf; font: 22px/1 Georgia, serif;
+    }
+    .brand strong { display: block; font-size: 16px; letter-spacing: -.025em; line-height: 1.2; }
+    .brand small { display: block; margin-top: 2px; color: #aebfb6; font-size: 11px; }
+    .masthead-actions { display: flex; align-items: center; gap: 20px; white-space: nowrap; }
+    .masthead-actions a { color: #e4ede4; font-size: 13px; text-decoration: none; }
+    .masthead-actions a:hover { text-decoration: underline; text-underline-offset: 4px; }
+    .masthead-actions a:focus-visible { outline-color: #d4e8d9; }
+    .health { display: inline-flex; align-items: center; gap: 7px; color: #b7c8c0; font-size: 12px; }
+    .health::before, .status-dot::before { content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background: #a3a9a0; }
+    .health.online { color: #cbe8d3; }
+    .health.online::before { background: #82d4a2; }
+    .health.offline { color: #ffcec4; }
+    .health.offline::before { background: #ef9e89; }
+
+    .intro { display: flex; align-items: end; justify-content: space-between; gap: 28px; padding: 38px 0 27px; }
+    h1, h2, p { margin: 0; }
+    h1 { font: 400 clamp(38px, 5vw, 59px)/1.05 Georgia, "Times New Roman", serif; letter-spacing: -.055em; }
+    .intro p { max-width: 570px; margin-top: 9px; color: var(--muted); font-size: 15px; }
+    .endpoint { display: inline-flex; align-items: center; gap: 9px; padding: 8px 11px; margin-bottom: 1px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); white-space: nowrap; }
+    .endpoint strong { color: var(--accent); font: 600 11px var(--mono); }
+    .endpoint code { font: 13px var(--mono); }
+
+    .workspace { display: grid; grid-template-columns: 348px minmax(0, 1fr); gap: 20px; align-items: start; }
+    .panel { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 2px 3px #22312206; }
+    .panel-header { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; padding: 18px 21px 14px; border-bottom: 1px solid var(--line); }
+    .panel-header h2 { font-size: 19px; line-height: 1.25; letter-spacing: -.035em; }
+    .setup-body { padding: 16px 17px 0; }
+    .field-label { margin: 0 0 8px; font-size: 12px; font-weight: 700; }
+    .scenarios { display: grid; gap: 6px; }
+    .scenario {
+      display: grid; grid-template-columns: 14px 1fr; align-items: start; gap: 9px;
+      width: 100%; min-height: 53px; padding: 8px 10px; text-align: left;
+      background: transparent; border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+    }
+    .scenario:hover:not(:disabled) { background: var(--soft); }
+    .scenario[aria-pressed="true"] { background: var(--accent-soft); border-color: #94b5a4; }
+    .scenario[aria-pressed="true"]::before { border: 4px solid var(--accent); }
+    .scenario::before { content: ""; display: block; width: 12px; height: 12px; margin-top: 4px; border: 1px solid #8c9991; border-radius: 50%; }
+    .scenario strong { display: block; font-size: 13px; font-weight: 650; line-height: 1.3; }
+    .scenario small { display: block; margin-top: 2px; color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+    .rule-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 19px; margin-bottom: 7px; }
+    .rule-heading h3 { margin: 0; font-size: 12px; }
+    .text-button { padding: 3px 0; border: 0; background: transparent; color: var(--accent-dark); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+    .text-button:disabled { color: var(--muted); }
+    .rules { display: grid; gap: 8px; }
+    .rule { padding: 8px 9px 5px; border: 1px solid var(--line); border-radius: 6px; background: #f9f9f4; }
+    .rule label { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
+    .rule-id { font: 700 11px var(--mono); color: var(--accent-dark); }
+    .priority { font-size: 11px; color: var(--muted); }
+    .rule textarea { display: block; width: 100%; min-height: 64px; max-height: 220px; padding: 1px 2px; border: 0; border-radius: 2px; field-sizing: content; resize: vertical; background: transparent; color: var(--ink); font-size: 12px; line-height: 1.5; }
+    .rule textarea:focus-visible { outline-offset: 1px; }
+    .setup-footer { margin-top: 15px; padding: 14px 17px 17px; border-top: 1px solid var(--line); background: #fafaf5; border-radius: 0 0 12px 12px; }
+    .shuffle { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); cursor: pointer; }
+    .shuffle input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+    .run { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; margin-top: 11px; padding: 10px 12px; border: 1px solid var(--accent-dark); border-radius: 6px; background: var(--accent-dark); color: #fffefa; font-size: 13px; font-weight: 650; cursor: pointer; }
+    .run:hover:not(:disabled) { background: #0d392d; }
+    .run:disabled { opacity: .72; cursor: wait; }
+    .run [aria-hidden] { font-size: 17px; line-height: 1; }
+
+    .ledger-header { align-items: center; }
+    .ledger { scroll-margin-top: 12px; }
+    .ledger-header p { margin-top: 3px; color: var(--muted); font-size: 12px; }
+    .run-status { display: inline-flex; align-items: center; gap: 7px; text-align: right; color: var(--muted); font-size: 12px; }
+    .run-status[data-state="running"], .run-status[data-state="complete"] { color: var(--accent-dark); }
+    .run-status[data-state="running"]::before, .run-status[data-state="complete"]::before { background: var(--accent); }
+    .run-status[data-state="issue"] { color: var(--decline); }
+    .run-status[data-state="issue"]::before { background: var(--decline); }
+    .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--line); background: #fafaf5; }
+    .stat { padding: 13px 16px 14px; min-width: 0; }
+    .stat + .stat { border-left: 1px solid var(--line); }
+    .stat dt { color: var(--muted); font-size: 12px; }
+    .stat dd { margin: 3px 0 0; color: var(--ink); font-size: 25px; font-weight: 650; line-height: 1.12; font-variant-numeric: tabular-nums; letter-spacing: -.06em; }
+    .stat dd[data-state="approve"] { color: var(--approve); }
+    .stat dd[data-state="hold"] { color: var(--hold); }
+    .stat dd[data-state="decline"] { color: var(--decline); }
+    .stat span { font-size: 11px; letter-spacing: 0; }
+    .stats, .entries { margin: 0; }
+    .entry-grid { display: grid; grid-template-columns: 48px minmax(0, 1fr) 108px 105px 12px; align-items: center; gap: 11px; }
+    .columns { padding: 9px 17px; color: var(--muted); border-bottom: 1px solid var(--line); font-size: 11px; font-weight: 650; }
+    .columns .number { text-align: right; }
+    .row { border-bottom: 1px solid var(--line); }
+    .row:last-child { border-bottom: 0; }
+    .row-line { padding: 11px 17px; min-height: 62px; }
+    summary.row-line { list-style: none; cursor: pointer; }
+    summary.row-line::-webkit-details-marker { display: none; }
+    summary.row-line:focus-visible { outline-offset: -3px; }
+    summary.row-line:hover { background: #f8f9f3; }
+    .seq, .amount { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+    .seq { color: var(--muted); font-size: 12px; }
+    .event strong { display: block; color: var(--ink); font-size: 13px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+    .event-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; color: var(--muted); font-size: 11px; line-height: 1.35; margin-top: 4px; }
+    .event-meta span + span::before { content: "·"; margin-right: 7px; }
+    .event-meta .action { color: var(--decline); font-weight: 650; }
+    .decision {
+      display: inline-flex; align-items: center; gap: 5px; width: max-content;
+      border-radius: 4px; padding: 3px 7px; font-size: 11px; font-weight: 650;
+      color: var(--muted); background: var(--soft); white-space: nowrap;
+    }
+    .decision::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+    .decision.approve { background: var(--approve-bg); color: var(--approve); }
+    .decision.hold { background: var(--hold-bg); color: var(--hold); }
+    .decision.decline, .decision.error { background: var(--decline-bg); color: var(--decline); }
+    .decision.queued { background: transparent; color: var(--muted); }
+    .decision.queued::before { background: transparent; border: 1px solid #88968b; }
+    .amount { color: var(--muted); text-align: right; font-size: 12px; white-space: nowrap; }
+    .chevron { color: var(--muted); transition: transform .16s ease; }
+    details[open] .chevron { transform: rotate(90deg); }
+    .inspect { padding: 4px 17px 16px; background: #f9faf4; }
+    .inspect-meta { margin: 6px 0 9px; color: var(--muted); font-size: 12px; }
+    .inspect-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .inspect h3 { margin: 0 0 4px; font-size: 12px; }
+    pre { max-height: 240px; overflow: auto; margin: 0; padding: 9px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--ink); font: 11px/1.55 var(--mono); }
+    .ledger-footer { min-height: 39px; padding: 10px 17px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+    .page-footer { padding-block: 18px; color: var(--muted); font-size: 11px; }
+
+    @media (max-width: 1040px) {
+      .frame { width: calc(100% - 48px); }
+      .workspace { grid-template-columns: 300px minmax(0, 1fr); gap: 15px; }
+      .entry-grid { grid-template-columns: 29px minmax(0, 1fr) 82px 83px 9px; gap: 8px; }
+      .stat { padding-inline: 12px; }
+    }
+    @media (max-width: 780px) {
+      .workspace { grid-template-columns: minmax(0, 1fr); }
+      .intro { padding-top: 29px; }
+      .setup-footer { padding-inline: 17px; }
+    }
+    @media (max-width: 520px) {
+      .frame { width: calc(100% - 28px); }
+      .masthead-inner { min-height: 62px; gap: 9px; }
+      .masthead-actions { gap: 10px; }
+      .masthead-actions a, .health { font-size: 11px; }
+      .brand { gap: 7px; }
+      .brand-mark { width: 30px; height: 30px; font-size: 18px; }
+      .brand strong { font-size: 14px; }
+      .brand small { font-size: 10px; }
+      .intro { display: block; padding-block: 24px 15px; }
+      .intro p { margin-top: 7px; font-size: 13px; }
+      .endpoint { margin-top: 11px; padding: 5px 8px; }
+      .panel-header { padding: 14px 13px 12px; }
+      .panel-header h2 { font-size: 17px; }
+      .ledger-header p, .run-status { font-size: 11px; }
+      .entry-grid { grid-template-columns: 23px minmax(0, 1fr) 66px 7px; gap: 5px; }
+      .columns .number, .entry-grid .amount { display: none; }
+      .columns, .row-line, .inspect, .ledger-footer { padding-inline: 12px; }
+      .event strong { font-size: 12px; }
+      .event-meta { font-size: 10.5px; gap: 2px 5px; }
+      .event-meta span + span::before { margin-right: 5px; }
+      .decision { gap: 4px; padding-inline: 5px; font-size: 10px; }
+      .stat { padding: 11px 8px; }
+      .stat dt { font-size: 11px; }
+      .stat dd { font-size: 20px; }
+      .inspect-panes { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (prefers-reduced-motion: reduce) { .chevron { transition: none; } }
+  </style>
 </head>
 <body>
-<header>
-  <h1>🌙 Night Watch</h1>
-  <span class="sub">Fraud rules written in plain English, decided one event at a time</span>
-  <span class="pill" id="health">checking…</span>
-</header>
-<main>
-  <section>
-    <h2>1 · Pick a night</h2>
-    <div class="tabs" id="tabs"></div>
-    <p class="desc" id="desc"></p>
-    <h2>2 · Rules in plain English (edit them)</h2>
-    <div id="rules"></div>
-    <div class="row">
-      <button class="run" id="run">Run this night</button>
-      <label class="chk"><input type="checkbox" id="shuffle"> Deliver events out of order</label>
+  <header class="masthead">
+    <div class="frame masthead-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">N</span>
+        <div><strong>Night Watch</strong><small>Byte City Bank</small></div>
+      </div>
+      <div class="masthead-actions">
+        <span id="health" class="health" role="status">Checking API</span>
+        <a href="/docs">API docs</a>
+      </div>
     </div>
-  </section>
-  <section>
-    <h2>3 · What the engine decided</h2>
-    <div class="stats" id="stats"></div>
-    <div id="out"><div class="empty">Pick a night and press <b>Run this night</b>. Every event is sent to <code>POST /decide</code> on this server.</div></div>
-  </section>
-</main>
-<footer>Each run starts a fresh night (<code>session_id</code>) in the live engine. "Out of order" sends all events at once in random order: the engine still applies them in <code>seq</code> order.</footer>
-<script>
+  </header>
+  <main class="frame">
+    <div class="intro">
+      <div>
+        <h1>Decision simulator</h1>
+        <p>Replay a simulated banking night and see how the engine applies your rules.</p>
+      </div>
+      <div class="endpoint" aria-label="API endpoint"><strong>POST</strong><code>/decide</code></div>
+    </div>
+    <div class="workspace">
+      <section class="panel" aria-labelledby="setup-heading">
+        <div class="panel-header"><h2 id="setup-heading">Run setup</h2></div>
+        <div class="setup-body">
+          <p class="field-label" id="scenario-label">Scenario</p>
+          <div class="scenarios" id="scenarios" role="group" aria-labelledby="scenario-label"></div>
+          <div class="rule-heading">
+            <h3>Rules in plain English</h3>
+            <button class="text-button" id="reset" type="button">Reset rules</button>
+          </div>
+          <div id="rules" class="rules"></div>
+        </div>
+        <div class="setup-footer">
+          <label class="shuffle"><input type="checkbox" id="shuffle"> Send events out of order</label>
+          <button class="run" id="run" type="button"><span id="run-label">Run scenario</span><span aria-hidden="true">→</span></button>
+        </div>
+      </section>
+      <section class="panel ledger" id="ledger" aria-labelledby="ledger-heading">
+        <div class="panel-header ledger-header">
+          <div><h2 id="ledger-heading">Decision ledger</h2><p id="ledger-caption"></p></div>
+          <span id="run-status" class="run-status status-dot" role="status"></span>
+        </div>
+        <dl id="stats" class="stats"></dl>
+        <div class="entry-grid columns" aria-hidden="true"><span>Seq</span><span>Event</span><span>Decision</span><span class="number">Balance</span><span></span></div>
+        <div id="entries" class="entries"></div>
+        <div class="ledger-footer" id="ledger-footer"></div>
+      </section>
+    </div>
+    <footer class="page-footer">RUET CSE Fest 2K27 · Byte City AI Hackathon</footer>
+  </main>
+  <script>
 const DAY = "2026-12-10";
 const ts = (min, sec = 0) => {
   const h = 22 + Math.floor(min / 60), d = h >= 24 ? "2026-12-11" : DAY;
@@ -98,34 +267,31 @@ const transfer = (c, acct, amount, cp, extra = {}) => ({ type: "TRANSFER", custo
 const NIGHTS = {
   takeover: {
     title: "SIM-swap takeover",
-    desc: "Rina (elderly, Rajshahi) pays her usual shop. Then her SIM is swapped and someone tries to send money to a payee she has never paid. The engine declines it, freezes the account, and keeps it frozen, while salary can still come in.",
     accounts: [{ account_id: "A-RINA", customer_id: "C-RINA", balance: 60000 }],
     rules: [
       ["R-ATO", 10, "If the customer's SIM was swapped 60 minutes ago or less and the payee is new, decline it as an account takeover, freeze the account, and don't check any further rules."],
       ["R-BIG", 20, "If the amount is 30000 Taka or more, hold it for the analysts as a social engineering scam and keep checking the rest."],
     ],
     events: [
-      [2, "Pays her grocer 2,000 Tk", transfer(RINA, "A-RINA", 2000, payee("X-GROCER", "Karim Grocery", "2026-03-01"))],
+      [2, "Grocery payment", transfer(RINA, "A-RINA", 2000, payee("X-GROCER", "Karim Grocery", "2026-03-01"))],
       [9, "SIM card swapped", { type: "SIM_SWAP", customer: RINA }],
-      [14, "15,000 Tk to a brand-new payee", transfer(RINA, "A-RINA", 15000, payee("X-NEW1", "Unknown Traders"), { memo: "urgent help" })],
-      [16, "Tries again: 500 Tk", transfer(RINA, "A-RINA", 500, payee("X-GROCER", "Karim Grocery", "2026-03-01"))],
-      [30, "Pension arrives: 18,000 Tk", { type: "SALARY_CREDIT", customer: RINA, account_id: "A-RINA", amount: 18000, source: "PENSION" }],
+      [14, "Transfer to a new payee", transfer(RINA, "A-RINA", 15000, payee("X-NEW1", "Unknown Traders"), { memo: "urgent help" })],
+      [16, "Second transfer attempt", transfer(RINA, "A-RINA", 500, payee("X-GROCER", "Karim Grocery", "2026-03-01"))],
+      [30, "Pension credited", { type: "SALARY_CREDIT", customer: RINA, account_id: "A-RINA", amount: 18000, source: "PENSION" }],
     ],
   },
   card: {
     title: "Card testing",
-    desc: "A stolen card number is tried with tiny online payments, one a minute. After three on the same card in ten minutes, the next ones are declined.",
     accounts: [{ account_id: "A-SAMI", customer_id: "C-SAMI", balance: 20000 }],
     rules: [
       ["R-CARD", 10, "If the same card made 3 or more card payments in the 10 minutes before this one, decline it as card testing and don't check any further rules."],
       ["R-GAME", 20, 'If it is a card payment and the merchant\'s category is one of these: "GAMING", "GIFT_CARDS", hold it as card testing and keep checking the rest.'],
     ],
-    events: [1, 2, 3, 4, 5].map((m, i) => [m, `Card payment ${i + 1}: ${10 + i} Tk online`,
+    events: [1, 2, 3, 4, 5].map((m, i) => [m, `Online card payment ${i + 1}`,
       { type: "CARD_TXN", customer: SAMI, account_id: "A-SAMI", amount: 10 + i, card_id: "K-4417", entry_mode: "ONLINE", merchant: { id: "M-" + i, category: i === 1 ? "GIFT_CARDS" : "DIGITAL", country: "SG" } }]),
   },
   mule: {
-    title: "Mule account + analyst",
-    desc: "Three different people send money to the same account within half an hour, so the third is held as a mule. An analyst confirms fraud; the next payment to that account is declined.",
+    title: "Mule account review",
     accounts: [
       { account_id: "A-RINA", customer_id: "C-RINA", balance: 60000 },
       { account_id: "A-SAMI", customer_id: "C-SAMI", balance: 20000 },
@@ -136,87 +302,263 @@ const NIGHTS = {
       ["R-MULE", 10, "If 3 or more different accounts sent transfers to the same payee account in the 30 minutes before this one, including this one, hold it as mule activity and keep checking the rest."],
     ],
     events: [
-      [3, "Rina → X-MULE 4,000 Tk", transfer(RINA, "A-RINA", 4000, payee("X-MULE", "Quick Cash BD"))],
-      [7, "Sami → X-MULE 3,000 Tk", transfer(SAMI, "A-SAMI", 3000, payee("X-MULE", "Quick Cash BD"))],
-      [12, "Tani → X-MULE 9,000 Tk", transfer(TANI, "A-TANI", 9000, payee("X-MULE", "Quick Cash BD"))],
-      [20, "Analyst: that hold was FRAUD", { type: "ANALYST_VERDICT", ref_seq: 4, verdict: "FRAUD" }],
-      [25, "Tani → X-MULE again 1,000 Tk", transfer(TANI, "A-TANI", 1000, payee("X-MULE", "Quick Cash BD"))],
+      [3, "Rina transfers to Quick Cash", transfer(RINA, "A-RINA", 4000, payee("X-MULE", "Quick Cash BD"))],
+      [7, "Sami transfers to Quick Cash", transfer(SAMI, "A-SAMI", 3000, payee("X-MULE", "Quick Cash BD"))],
+      [12, "Tani transfers to Quick Cash", transfer(TANI, "A-TANI", 9000, payee("X-MULE", "Quick Cash BD"))],
+      [20, "Analyst confirms fraud", { type: "ANALYST_VERDICT", ref_seq: 4, verdict: "FRAUD" }],
+      [25, "Tani attempts another transfer", transfer(TANI, "A-TANI", 1000, payee("X-MULE", "Quick Cash BD"))],
     ],
   },
 };
+const SCENARIO_HINTS = {
+  takeover: "New payee after a SIM swap",
+  card: "Repeated low-value online payments",
+  mule: "Several senders and an analyst verdict",
+};
+const DECISIONS = { APPROVE: "Approve", HOLD: "Hold", DECLINE: "Decline", ACK: "ACK" };
+const EVENT_TYPES = {
+  SESSION_START: "Session start", TRANSFER: "Transfer", SIM_SWAP: "SIM swap",
+  SALARY_CREDIT: "Salary credit", CARD_TXN: "Card payment", ANALYST_VERDICT: "Analyst verdict",
+};
+const money = new Intl.NumberFormat("en-BD", { maximumFractionDigits: 2 });
+const drafts = Object.fromEntries(Object.entries(NIGHTS).map(([key, night]) => [key, night.rules.map((rule) => rule[2])]));
+const byId = (id) => document.getElementById(id);
+const html = (value) => String(value).replace(/[&<>"']/g, (char) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+})[char]);
+const taka = (value) => typeof value === "number" ? `৳${money.format(value)}` : "—";
+const hasDecision = ({ status, body }) => status === 200 && Object.hasOwn(DECISIONS, body?.decision);
+const averageTime = (results) => Math.round(results.reduce((sum, result) => sum + result.ms, 0) / results.length);
+const codeLabel = (value) => String(value).toLowerCase().replaceAll("_", " ").replace(/^./, (char) => char.toUpperCase());
 
 let current = "takeover";
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const tk = (n) => (typeof n === "number" ? n.toLocaleString("en-IN") + " Tk" : "");
+let running = false;
 
-function renderTabs() {
-  $("tabs").innerHTML = Object.entries(NIGHTS).map(([k, n]) => `<button data-k="${k}" class="${k === current ? "on" : ""}">${esc(n.title)}</button>`).join("");
-  $("tabs").querySelectorAll("button").forEach((b) => (b.onclick = () => { current = b.dataset.k; renderTabs(); renderRules(); }));
+function timeline() {
+  const night = NIGHTS[current];
+  return [
+    { seq: 1, label: "Load the night’s rules", type: "SESSION_START" },
+    ...night.events.map(([, label, event], index) => ({ seq: index + 2, label, type: event.type, amount: event.amount })),
+  ];
 }
+
+function updateCaption() {
+  const count = NIGHTS[current].events.length + 1;
+  const order = byId("shuffle").checked ? "Out-of-order delivery" : "In sequence";
+  byId("ledger-caption").textContent = `${count} events · ${order}`;
+}
+
+function setStatus(state, message) {
+  const status = byId("run-status");
+  status.dataset.state = state;
+  status.textContent = message;
+}
+
+function updateControls() {
+  byId("scenarios").querySelectorAll("button").forEach((button) => {
+    button.disabled = running;
+    button.setAttribute("aria-pressed", String(button.dataset.scenario === current));
+  });
+  byId("rules").querySelectorAll("textarea").forEach((input) => { input.disabled = running; });
+  for (const id of ["run", "shuffle", "reset"]) byId(id).disabled = running;
+  byId("run-label").textContent = running ? "Running…" : "Run scenario";
+}
+
 function renderRules() {
-  const n = NIGHTS[current];
-  $("desc").textContent = n.desc;
-  $("rules").innerHTML = n.rules.map(([id, p, text], i) =>
-    `<div class="rule"><div class="meta"><b>${esc(id)}</b><span>priority ${p}</span></div><textarea data-i="${i}">${esc(text)}</textarea></div>`).join("");
+  byId("rules").innerHTML = NIGHTS[current].rules.map(([id, priority], index) => `
+    <div class="rule">
+      <label for="rule-${index}"><span class="rule-id">${html(id)}</span><span class="priority">Priority ${priority}</span></label>
+      <textarea id="rule-${index}" data-rule="${index}" rows="4" spellcheck="false">${html(drafts[current][index])}</textarea>
+    </div>`).join("");
 }
-function stats(results) {
-  const c = { APPROVE: 0, HOLD: 0, DECLINE: 0 };
-  results.forEach((r) => r.body && c[r.body.decision] !== undefined && c[r.body.decision]++);
-  $("stats").innerHTML = [["Approved", c.APPROVE, "var(--ok)"], ["Held", c.HOLD, "var(--hold)"], ["Declined", c.DECLINE, "var(--bad)"],
-    ["Avg reply", results.length ? Math.round(results.reduce((a, r) => a + r.ms, 0) / results.length) + " ms" : "–", "var(--text)"]]
-    .map(([l, v, col]) => `<div class="stat"><div class="n" style="color:${col}">${v}</div><div class="l">${l}</div></div>`).join("");
+
+function renderStats(results) {
+  const stats = [
+    ["Approved", "approve", results.filter((result) => result.body?.decision === "APPROVE").length],
+    ["Held", "hold", results.filter((result) => result.body?.decision === "HOLD").length],
+    ["Declined", "decline", results.filter((result) => result.body?.decision === "DECLINE").length],
+    ["Avg. reply", "latency", results.length ? averageTime(results) : 0],
+  ];
+  byId("stats").innerHTML = stats.map(([label, state, value]) => {
+    const unit = state === "latency" && results.length ? " <span>ms</span>" : "";
+    return `<div class="stat"><dt>${label}</dt><dd data-state="${state}">${results.length ? value : "—"}${unit}</dd></div>`;
+  }).join("");
 }
-function row(seq, label, r) {
-  const b = r.body || {};
-  const decision = r.status === 200 ? b.decision : "ERROR";
-  const tags = [];
-  (b.reason_codes || []).filter((x) => x !== "NONE").forEach((x) => tags.push(`<span class="tag r">${esc(x)}</span>`));
-  (b.matched_rules || []).forEach((x) => tags.push(`<span class="tag">matched ${esc(x)}</span>`));
-  (b.actions || []).forEach((a) => tags.push(`<span class="tag f">${esc(a.type)} ${esc(a.account_id || "")}</span>`));
-  if (r.status !== 200) tags.push(`<span class="tag f">HTTP ${r.status} ${esc(b.error || "")}</span>`);
-  return `<div class="ev"><div class="seq">#${seq}</div><div><div class="what">${esc(label)}</div>
-    <div class="tags">${tags.join("")}</div>
-    <details><summary>request &amp; response</summary><pre>${esc(JSON.stringify(r.req, null, 1))}</pre><pre>${esc(JSON.stringify(b, null, 1))}</pre></details></div>
-    <div><div class="badge ${decision}">${decision}</div><div class="bal">${b.balance_after !== undefined ? "balance " + tk(b.balance_after) : ""}</div><div class="bal">${r.ms} ms</div></div></div>`;
+
+function eventRow(event, result) {
+  const body = result?.body;
+  const decision = result ? (hasDecision(result) ? body.decision : "ERROR") : "QUEUED";
+  const label = DECISIONS[decision] ?? (decision === "ERROR" ? "Error" : "Queued");
+  const reasons = (body?.reason_codes || []).filter((code) => code !== "NONE").map((code) => codeLabel(code));
+  const status = result?.status ? `HTTP ${result.status}` : "Network error";
+  const meta = decision === "ERROR" ? [body?.error || status] : (reasons.length ? reasons : [EVENT_TYPES[event.type]]);
+  if (typeof event.amount === "number") meta.push(taka(event.amount));
+  const actions = (body?.actions || []).map((action) => `<span class="action">${html(codeLabel(action.type))}</span>`);
+  const content = `
+    <span class="seq">${String(event.seq).padStart(2, "0")}</span>
+    <span class="event"><strong>${html(event.label)}</strong><span class="event-meta">${meta.map((value) => `<span>${html(value)}</span>`).join("")}${actions.join("")}</span></span>
+    <span class="decision ${decision.toLowerCase()}">${label}</span>
+    <span class="amount">${taka(body?.balance_after)}</span>
+    <span class="chevron" aria-hidden="true">${result ? "›" : ""}</span>`;
+  if (!result) return `<div class="row entry-grid row-line" data-seq="${event.seq}">${content}</div>`;
+
+  const details = [status, `${result.ms} ms`];
+  if (typeof body?.balance_after === "number") details.push(`Balance ${taka(body.balance_after)}`);
+  if (body?.matched_rules?.length) details.push(`Matched rules: ${body.matched_rules.join(", ")}`);
+  return `<details class="row" data-seq="${event.seq}">
+    <summary class="entry-grid row-line">${content}</summary>
+    <div class="inspect">
+      <p class="inspect-meta">${html(details.join(" · "))}</p>
+      <div class="inspect-panes">
+        <div><h3>Request</h3><pre tabindex="0">${html(JSON.stringify(result.request, null, 2))}</pre></div>
+        <div><h3>Response</h3><pre tabindex="0">${html(JSON.stringify(body, null, 2))}</pre></div>
+      </div>
+    </div>
+  </details>`;
 }
-async function post(body) {
-  const t0 = performance.now();
-  const res = await fetch("/decide", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  let parsed = null; try { parsed = await res.json(); } catch (e) {}
-  return { status: res.status, body: parsed, ms: Math.round(performance.now() - t0), req: body };
+
+function resetLedger() {
+  updateCaption();
+  setStatus("ready", "Ready to run");
+  renderStats([]);
+  byId("entries").innerHTML = timeline().map((event) => eventRow(event)).join("");
+  byId("ledger-footer").textContent = "Run this scenario to see the engine’s decisions.";
 }
-async function run() {
-  const n = NIGHTS[current];
-  const texts = [...$("rules").querySelectorAll("textarea")].map((t) => t.value.trim());
-  const sid = "demo-" + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + "-" + Math.random());
-  $("run").disabled = true; $("out").innerHTML = '<div class="empty">Running…</div>';
+
+async function post(request) {
+  const started = performance.now();
   try {
-    const start = { session_id: sid, seq: 1, type: "SESSION_START", ts: ts(0), received_at: ts(0, 1), config: {
-      night_start: ts(0), night_end: "2026-12-11T03:00:00+06:00", hold_capacity_per_hour: 2, gap_timeout_ms: 1500, accounts: n.accounts,
-      rules: { version: "DEMO-" + current, default: { decision: "APPROVE", reason: "NONE" },
-        rules: n.rules.map(([id, p], i) => ({ id, priority: p, enabled: true, text: texts[i] })) } } };
-    const first = await post(start);
-    const evs = n.events.map(([m, label, e], i) => ({ label, body: { session_id: sid, seq: i + 2, ts: ts(m), received_at: ts(m, 2), ...e } }));
-    let results;
-    if ($("shuffle").checked) {
-      const order = [...evs].sort(() => Math.random() - 0.5);
-      const done = await Promise.all(order.map((e) => post(e.body)));
-      results = evs.map((e) => done[order.indexOf(e)]);
-    } else {
-      results = [];
-      for (const e of evs) results.push(await post(e.body));
+    const response = await fetch("/decide", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+      signal: AbortSignal.timeout(10000),
+    });
+    let body;
+    try {
+      body = await response.json();
+    } catch {
+      body = { error: "The API response was not JSON" };
     }
-    $("out").innerHTML = row(1, "Night starts: " + n.rules.length + " rules loaded", first) + evs.map((e, i) => row(i + 2, e.label, results[i])).join("");
-    stats(results);
-  } catch (e) {
-    $("out").innerHTML = `<div class="empty">Could not reach the engine: ${esc(e.message)}</div>`;
-  } finally { $("run").disabled = false; }
+    return { status: response.status, body, ms: Math.round(performance.now() - started), request };
+  } catch (error) {
+    const message = error.name === "TimeoutError" ? "Request timed out" : "Could not reach the API";
+    return { status: 0, body: { error: message }, ms: Math.round(performance.now() - started), request };
+  }
 }
-$("run").onclick = run;
-fetch("/health").then((r) => r.json()).then((j) => { $("health").textContent = "engine " + j.status; $("health").classList.add("up"); })
-  .catch(() => ($("health").textContent = "engine unreachable"));
-renderTabs(); renderRules(); stats([]);
-</script>
+
+function shuffle(events) {
+  const order = [...events];
+  for (let index = order.length - 1; index > 0; index--) {
+    const swap = Math.floor(Math.random() * (index + 1));
+    [order[index], order[swap]] = [order[swap], order[index]];
+  }
+  return order;
+}
+
+async function run() {
+  const night = NIGHTS[current];
+  const events = timeline();
+  const session_id = `demo-${crypto.randomUUID()}`;
+  const outOfOrder = byId("shuffle").checked;
+  running = true;
+  resetLedger();
+  setStatus("running", "Starting session…");
+  updateControls();
+  if (matchMedia("(max-width: 780px)").matches) byId("ledger").scrollIntoView({ block: "start" });
+
+  const results = [];
+  const record = (event, result) => {
+    byId("entries").querySelector(`[data-seq="${event.seq}"]`).outerHTML = eventRow(event, result);
+    results.push(result);
+    renderStats(results);
+  };
+  const start = {
+    session_id, seq: 1, type: "SESSION_START", ts: ts(0), received_at: ts(0, 1),
+    config: {
+      night_start: ts(0), night_end: "2026-12-11T03:00:00+06:00",
+      hold_capacity_per_hour: 2, gap_timeout_ms: 1500, accounts: night.accounts,
+      rules: {
+        version: `DEMO-${current}`, default: { decision: "APPROVE", reason: "NONE" },
+        rules: night.rules.map(([id, priority], index) => ({ id, priority, enabled: true, text: drafts[current][index].trim() })),
+      },
+    },
+  };
+
+  try {
+    const first = await post(start);
+    record(events[0], first);
+    const defaultRules = first.status === 422 && first.body?.error === "COMPILATION_FAILED";
+    if (!defaultRules && (first.body?.decision !== "ACK" || !hasDecision(first))) {
+      setStatus("issue", "Session could not start");
+      byId("ledger-footer").textContent = "Open the first event to inspect the API response.";
+      return;
+    }
+    const footerDetail = defaultRules ? "Rules could not be compiled. The default decision is active." : "Open any event to inspect its request and response.";
+    byId("ledger-footer").textContent = `Session …${session_id.slice(-8)} · ${footerDetail}`;
+    const deliveries = night.events.map(([minute, , event], index) => ({
+      event: events[index + 1],
+      request: { session_id, seq: index + 2, ts: ts(minute), received_at: ts(minute, 2), ...event },
+    }));
+    const deliver = async ({ event, request }) => {
+      record(event, await post(request));
+      setStatus("running", `${results.length} of ${events.length} received`);
+    };
+    setStatus("running", `1 of ${events.length} received`);
+    if (outOfOrder) {
+      await Promise.all(shuffle(deliveries).map(deliver));
+    } else {
+      for (const delivery of deliveries) await deliver(delivery);
+    }
+    const errors = results.filter((result) => !hasDecision(result)).length;
+    setStatus(errors ? "issue" : "complete", errors ? `${errors} request${errors === 1 ? "" : "s"} failed` : "Run complete");
+  } finally {
+    running = false;
+    updateControls();
+  }
+}
+
+byId("scenarios").innerHTML = Object.entries(NIGHTS).map(([key, night]) => `
+  <button class="scenario" data-scenario="${key}" type="button" aria-pressed="false">
+    <span><strong>${html(night.title)}</strong><small>${html(SCENARIO_HINTS[key])}</small></span>
+  </button>`).join("");
+byId("scenarios").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-scenario]");
+  if (!button || button.dataset.scenario === current) return;
+  current = button.dataset.scenario;
+  renderRules();
+  resetLedger();
+  updateControls();
+});
+byId("rules").addEventListener("input", (event) => {
+  if (event.target.matches("textarea[data-rule]")) drafts[current][Number(event.target.dataset.rule)] = event.target.value;
+});
+byId("reset").addEventListener("click", () => {
+  drafts[current] = NIGHTS[current].rules.map((rule) => rule[2]);
+  renderRules();
+});
+byId("run").addEventListener("click", run);
+byId("shuffle").addEventListener("change", () => {
+  if (!byId("entries").querySelector("details")) updateCaption();
+});
+
+async function checkHealth() {
+  const health = byId("health");
+  try {
+    const response = await fetch("/health", { signal: AbortSignal.timeout(8000) });
+    if (!response.ok || (await response.json()).status !== "ok") throw new Error("Unhealthy API");
+    health.textContent = "API online";
+    health.classList.add("online");
+  } catch {
+    health.textContent = "API unavailable";
+    health.classList.add("offline");
+  }
+}
+
+renderRules();
+resetLedger();
+updateControls();
+checkHealth();
+  </script>
 </body>
 </html>
