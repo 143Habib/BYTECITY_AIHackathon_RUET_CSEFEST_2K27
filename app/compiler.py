@@ -823,7 +823,8 @@ def _event_field(subj: str, full: str, op, value):
         return "txn.amount_pct_of_monthly_avg"
     if re.search(r"\bbalance\b|\bcould still spend\b|\bcan still spend\b|\bavailable\b|\bleft to spend\b", s):
         return "account.balance"
-    if re.search(r"\bhour\b|\bo'clock\b", s):
+    if re.search(r"\bhour\b|\bo'clock\b", s) and not re.search(
+            r"\bminutes?\b|\bago\b|\btimes\b|\b(?:last|past|previous|within)\b|\bhours\b|\bhour before\b", s):
         return "txn.hour"
     if re.search(r"\bhome\b|\busual (city|district|place|location)\b", s):
         if has_str:
@@ -1285,6 +1286,16 @@ def _norm_numbers(t: str) -> str:
     t = re.sub(r"(?i)\b(\d+(?:\.\d+)?)\s*(k|thousand|lakhs?|lac|crores?)\b", _mult, t)
     # 50000.00 -> 50000
     t = re.sub(r"\b(\d+)\.0+\b", r"\1", t)
+    # durations: 60 mins / 60min / 1 hour / 2 hrs / the last hour / half an hour -> minutes
+    t = re.sub(r"(?i)\b(\d+)\s*(?:mins?\.?|minute)(?=\W|$)", r"\1 minutes", t)
+    t = re.sub(r"(?i)\b(\d+)\s*(?:hours?|hrs?)\b", lambda m: f"{int(m.group(1)) * 60} minutes", t)
+    t = re.sub(r"(?i)\b(?:half an hour|half-an-hour|half hour|half-hour)\b", "30 minutes", t)
+    t = re.sub(r"(?i)\b(?:in |within )?(?:an|one) hour\b(?!\s+(?:of|is|was|shows?|reads?)\b)",
+               lambda m: ("in the 60 minutes" if m.group(0).lower().startswith(("in ", "within ")) else "60 minutes"), t)
+    t = re.sub(r"(?i)\b(the )(?:last|past|previous) hour\b", r"\1past 60 minutes", t)
+    t = re.sub(r"(?i)\bthe hour before\b", "the 60 minutes before", t)
+    t = re.sub(r"(?i)\bwithin (?:the )?(\d+ minutes before)\b", r"in the \1", t)
+    t = re.sub(r"(?i)\bwithin the (last|past) (\d+ minutes)\b", r"in the \1 \2", t)
     return t
 
 
