@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Night Watch · live demo</title>
+<style>
+  :root {
+    --bg: #0b1020; --panel: #121933; --panel2: #18213f; --line: #26305a; --text: #e6e9f5; --muted: #8f98bd;
+    --ok: #2fbf71; --hold: #f2a93b; --bad: #ef5a5a; --ack: #7c86b0; --accent: #7aa2ff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 16px; padding: 18px 28px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 19px; margin: 0; letter-spacing: .3px; }
+  header .sub { color: var(--muted); }
+  .pill { margin-left: auto; padding: 4px 10px; border-radius: 99px; background: var(--panel2); color: var(--muted); font-size: 12px; }
+  .pill.up { color: var(--ok); }
+  main { display: grid; grid-template-columns: minmax(340px, 440px) 1fr; gap: 20px; padding: 20px 28px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 0 0 12px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .tabs button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 11px; cursor: pointer; font: inherit; }
+  .tabs button.on { border-color: var(--accent); color: var(--accent); }
+  .desc { color: var(--muted); margin: 0 0 14px; }
+  .rule { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; background: var(--panel2); }
+  .rule .meta { display: flex; gap: 8px; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  .rule .meta b { color: var(--text); }
+  textarea { width: 100%; min-height: 62px; resize: vertical; background: transparent; color: var(--text); border: 0; font: inherit; outline: none; }
+  .row { display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+  label.chk { color: var(--muted); display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .run { background: var(--accent); color: #0b1020; border: 0; border-radius: 8px; padding: 9px 18px; font: 600 14px system-ui, sans-serif; cursor: pointer; }
+  .run:disabled { opacity: .5; cursor: wait; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+  .stat { background: var(--panel2); border-radius: 8px; padding: 10px; }
+  .stat .n { font-size: 20px; font-weight: 700; }
+  .stat .l { color: var(--muted); font-size: 12px; }
+  .ev { display: grid; grid-template-columns: 38px 1fr auto; gap: 12px; align-items: start; padding: 11px 0; border-top: 1px solid var(--line); }
+  .ev:first-child { border-top: 0; }
+  .seq { color: var(--muted); font-variant-numeric: tabular-nums; padding-top: 2px; }
+  .what { font-weight: 600; }
+  .detail { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .tag { font-size: 11.5px; padding: 2px 7px; border-radius: 5px; background: var(--panel2); color: var(--muted); border: 1px solid var(--line); }
+  .tag.r { color: var(--text); }
+  .tag.f { color: var(--bad); border-color: #5a2a33; }
+  .badge { font: 700 12px system-ui, sans-serif; padding: 4px 10px; border-radius: 6px; letter-spacing: .5px; min-width: 76px; text-align: center; }
+  .APPROVE { background: #143a28; color: var(--ok); } .HOLD { background: #3d2d12; color: var(--hold); }
+  .DECLINE { background: #3d1717; color: var(--bad); } .ACK, .ERROR { background: #1f2647; color: var(--ack); }
+  .ERROR { color: var(--bad); }
+  details { margin-top: 6px; } summary { color: var(--accent); cursor: pointer; font-size: 12px; }
+  pre { background: #0a0f1f; border: 1px solid var(--line); border-radius: 6px; padding: 8px; font-size: 11.5px; overflow: auto; max-height: 220px; margin: 6px 0 0; }
+  .empty { color: var(--muted); padding: 30px 0; text-align: center; }
+  .bal { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; text-align: right; margin-top: 4px; }
+  footer { color: var(--muted); font-size: 12px; padding: 0 28px 24px; }
+  code { background: var(--panel2); padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🌙 Night Watch</h1>
+  <span class="sub">Fraud rules written in plain English, decided one event at a time</span>
+  <span class="pill" id="health">checking…</span>
+</header>
+<main>
+  <section>
+    <h2>1 · Pick a night</h2>
+    <div class="tabs" id="tabs"></div>
+    <p class="desc" id="desc"></p>
+    <h2>2 · Rules in plain English (edit them)</h2>
+    <div id="rules"></div>
+    <div class="row">
+      <button class="run" id="run">Run this night</button>
+      <label class="chk"><input type="checkbox" id="shuffle"> Deliver events out of order</label>
+    </div>
+  </section>
+  <section>
+    <h2>3 · What the engine decided</h2>
+    <div class="stats" id="stats"></div>
+    <div id="out"><div class="empty">Pick a night and press <b>Run this night</b>. Every event is sent to <code>POST /decide</code> on this server.</div></div>
+  </section>
+</main>
+<footer>Each run starts a fresh night (<code>session_id</code>) in the live engine. "Out of order" sends all events at once in random order: the engine still applies them in <code>seq</code> order.</footer>
+<script>
+const DAY = "2026-12-10";
+const ts = (min, sec = 0) => {
+  const h = 22 + Math.floor(min / 60), d = h >= 24 ? "2026-12-11" : DAY;
+  return `${d}T${String(h % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}:${String(sec).padStart(2, "0")}+06:00`;
+};
+const cust = (id, seg, age, avg, home) => ({ id, segment: seg, age_band: age, account_age_days: 1200, last_active_days: 1, avg_monthly_out: avg, home_geo: home });
+const RINA = cust("C-RINA", "ELDERLY", "60+", 25000, "Rajshahi");
+const SAMI = cust("C-SAMI", "STUDENT", "18-25", 8000, "Dhaka");
+const TANI = cust("C-TANI", "SALARIED", "26-35", 40000, "Khulna");
+const payee = (id, name, firstSeen = null) => ({ account_id: id, bank: "Byte City Bank", name, first_seen: firstSeen });
+const transfer = (c, acct, amount, cp, extra = {}) => ({ type: "TRANSFER", customer: c, account_id: acct, amount, rail: "NPSB", device_id: "D-" + c.id, geo: c.home_geo, counterparty: cp, ...extra });
+
+const NIGHTS = {
+  takeover: {
+    title: "SIM-swap takeover",
+    desc: "Rina (elderly, Rajshahi) pays her usual shop. Then her SIM is swapped and someone tries to send money to a payee she has never paid. The engine declines it, freezes the account, and keeps it frozen, while salary can still come in.",
+    accounts: [{ account_id: "A-RINA", customer_id: "C-RINA", balance: 60000 }],
+    rules: [
+      ["R-ATO", 10, "If the customer's SIM was swapped 60 minutes ago or less and the payee is new, decline it as an account takeover, freeze the account, and don't check any further rules."],
+      ["R-BIG", 20, "If the amount is 30000 Taka or more, hold it for the analysts as a social engineering scam and keep checking the rest."],
+    ],
+    events: [
+      [2, "Pays her grocer 2,000 Tk", transfer(RINA, "A-RINA", 2000, payee("X-GROCER", "Karim Grocery", "2026-03-01"))],
+      [9, "SIM card swapped", { type: "SIM_SWAP", customer: RINA }],
+      [14, "15,000 Tk to a brand-new payee", transfer(RINA, "A-RINA", 15000, payee("X-NEW1", "Unknown Traders"), { memo: "urgent help" })],
+      [16, "Tries again: 500 Tk", transfer(RINA, "A-RINA", 500, payee("X-GROCER", "Karim Grocery", "2026-03-01"))],
+      [30, "Pension arrives: 18,000 Tk", { type: "SALARY_CREDIT", customer: RINA, account_id: "A-RINA", amount: 18000, source: "PENSION" }],
+    ],
+  },
+  card: {
+    title: "Card testing",
+    desc: "A stolen card number is tried with tiny online payments, one a minute. After three on the same card in ten minutes, the next ones are declined.",
+    accounts: [{ account_id: "A-SAMI", customer_id: "C-SAMI", balance: 20000 }],
+    rules: [
+      ["R-CARD", 10, "If the same card made 3 or more card payments in the 10 minutes before this one, decline it as card testing and don't check any further rules."],
+      ["R-GAME", 20, 'If it is a card payment and the merchant\'s category is one of these: "GAMING", "GIFT_CARDS", hold it as card testing and keep checking the rest.'],
+    ],
+    events: [1, 2, 3, 4, 5].map((m, i) => [m, `Card payment ${i + 1}: ${10 + i} Tk online`,
+      { type: "CARD_TXN", customer: SAMI, account_id: "A-SAMI", amount: 10 + i, card_id: "K-4417", entry_mode: "ONLINE", merchant: { id: "M-" + i, category: i === 1 ? "GIFT_CARDS" : "DIGITAL", country: "SG" } }]),
+  },
+  mule: {
+    title: "Mule account + analyst",
+    desc: "Three different people send money to the same account within half an hour, so the third is held as a mule. An analyst confirms fraud; the next payment to that account is declined.",
+    accounts: [
+      { account_id: "A-RINA", customer_id: "C-RINA", balance: 60000 },
+      { account_id: "A-SAMI", customer_id: "C-SAMI", balance: 20000 },
+      { account_id: "A-TANI", customer_id: "C-TANI", balance: 90000 },
+    ],
+    rules: [
+      ["R-FRAUD", 5, "If the payee has been confirmed as fraud, decline it as mule activity and don't check any further rules."],
+      ["R-MULE", 10, "If 3 or more different accounts sent transfers to the same payee account in the 30 minutes before this one, including this one, hold it as mule activity and keep checking the rest."],
+    ],
+    events: [
+      [3, "Rina → X-MULE 4,000 Tk", transfer(RINA, "A-RINA", 4000, payee("X-MULE", "Quick Cash BD"))],
+      [7, "Sami → X-MULE 3,000 Tk", transfer(SAMI, "A-SAMI", 3000, payee("X-MULE", "Quick Cash BD"))],
+      [12, "Tani → X-MULE 9,000 Tk", transfer(TANI, "A-TANI", 9000, payee("X-MULE", "Quick Cash BD"))],
+      [20, "Analyst: that hold was FRAUD", { type: "ANALYST_VERDICT", ref_seq: 4, verdict: "FRAUD" }],
+      [25, "Tani → X-MULE again 1,000 Tk", transfer(TANI, "A-TANI", 1000, payee("X-MULE", "Quick Cash BD"))],
+    ],
+  },
+};
+
+let current = "takeover";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const tk = (n) => (typeof n === "number" ? n.toLocaleString("en-IN") + " Tk" : "");
+
+function renderTabs() {
+  $("tabs").innerHTML = Object.entries(NIGHTS).map(([k, n]) => `<button data-k="${k}" class="${k === current ? "on" : ""}">${esc(n.title)}</button>`).join("");
+  $("tabs").querySelectorAll("button").forEach((b) => (b.onclick = () => { current = b.dataset.k; renderTabs(); renderRules(); }));
+}
+function renderRules() {
+  const n = NIGHTS[current];
+  $("desc").textContent = n.desc;
+  $("rules").innerHTML = n.rules.map(([id, p, text], i) =>
+    `<div class="rule"><div class="meta"><b>${esc(id)}</b><span>priority ${p}</span></div><textarea data-i="${i}">${esc(text)}</textarea></div>`).join("");
+}
+function stats(results) {
+  const c = { APPROVE: 0, HOLD: 0, DECLINE: 0 };
+  results.forEach((r) => r.body && c[r.body.decision] !== undefined && c[r.body.decision]++);
+  $("stats").innerHTML = [["Approved", c.APPROVE, "var(--ok)"], ["Held", c.HOLD, "var(--hold)"], ["Declined", c.DECLINE, "var(--bad)"],
+    ["Avg reply", results.length ? Math.round(results.reduce((a, r) => a + r.ms, 0) / results.length) + " ms" : "–", "var(--text)"]]
+    .map(([l, v, col]) => `<div class="stat"><div class="n" style="color:${col}">${v}</div><div class="l">${l}</div></div>`).join("");
+}
+function row(seq, label, r) {
+  const b = r.body || {};
+  const decision = r.status === 200 ? b.decision : "ERROR";
+  const tags = [];
+  (b.reason_codes || []).filter((x) => x !== "NONE").forEach((x) => tags.push(`<span class="tag r">${esc(x)}</span>`));
+  (b.matched_rules || []).forEach((x) => tags.push(`<span class="tag">matched ${esc(x)}</span>`));
+  (b.actions || []).forEach((a) => tags.push(`<span class="tag f">${esc(a.type)} ${esc(a.account_id || "")}</span>`));
+  if (r.status !== 200) tags.push(`<span class="tag f">HTTP ${r.status} ${esc(b.error || "")}</span>`);
+  return `<div class="ev"><div class="seq">#${seq}</div><div><div class="what">${esc(label)}</div>
+    <div class="tags">${tags.join("")}</div>
+    <details><summary>request &amp; response</summary><pre>${esc(JSON.stringify(r.req, null, 1))}</pre><pre>${esc(JSON.stringify(b, null, 1))}</pre></details></div>
+    <div><div class="badge ${decision}">${decision}</div><div class="bal">${b.balance_after !== undefined ? "balance " + tk(b.balance_after) : ""}</div><div class="bal">${r.ms} ms</div></div></div>`;
+}
+async function post(body) {
+  const t0 = performance.now();
+  const res = await fetch("/decide", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  let parsed = null; try { parsed = await res.json(); } catch (e) {}
+  return { status: res.status, body: parsed, ms: Math.round(performance.now() - t0), req: body };
+}
+async function run() {
+  const n = NIGHTS[current];
+  const texts = [...$("rules").querySelectorAll("textarea")].map((t) => t.value.trim());
+  const sid = "demo-" + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + "-" + Math.random());
+  $("run").disabled = true; $("out").innerHTML = '<div class="empty">Running…</div>';
+  try {
+    const start = { session_id: sid, seq: 1, type: "SESSION_START", ts: ts(0), received_at: ts(0, 1), config: {
+      night_start: ts(0), night_end: "2026-12-11T03:00:00+06:00", hold_capacity_per_hour: 2, gap_timeout_ms: 1500, accounts: n.accounts,
+      rules: { version: "DEMO-" + current, default: { decision: "APPROVE", reason: "NONE" },
+        rules: n.rules.map(([id, p], i) => ({ id, priority: p, enabled: true, text: texts[i] })) } } };
+    const first = await post(start);
+    const evs = n.events.map(([m, label, e], i) => ({ label, body: { session_id: sid, seq: i + 2, ts: ts(m), received_at: ts(m, 2), ...e } }));
+    let results;
+    if ($("shuffle").checked) {
+      const order = [...evs].sort(() => Math.random() - 0.5);
+      const done = await Promise.all(order.map((e) => post(e.body)));
+      results = evs.map((e) => done[order.indexOf(e)]);
+    } else {
+      results = [];
+      for (const e of evs) results.push(await post(e.body));
+    }
+    $("out").innerHTML = row(1, "Night starts: " + n.rules.length + " rules loaded", first) + evs.map((e, i) => row(i + 2, e.label, results[i])).join("");
+    stats(results);
+  } catch (e) {
+    $("out").innerHTML = `<div class="empty">Could not reach the engine: ${esc(e.message)}</div>`;
+  } finally { $("run").disabled = false; }
+}
+$("run").onclick = run;
+fetch("/health").then((r) => r.json()).then((j) => { $("health").textContent = "engine " + j.status; $("health").classList.add("up"); })
+  .catch(() => ($("health").textContent = "engine unreachable"));
+renderTabs(); renderRules(); stats([]);
+</script>
+</body>
+</html>

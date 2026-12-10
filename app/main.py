@@ -53,6 +53,16 @@ async def root():
                        "endpoints": {"GET /health": "liveness", "POST /decide": "one event in, one decision out"}})
 
 
+_DEMO = os.path.join(os.path.dirname(__file__), "demo.html")
+
+
+@app.get("/demo")
+async def demo():
+    """A browser page that plays sample nights against POST /decide on this server."""
+    with open(_DEMO, "rb") as f:
+        return Response(f.read(), media_type="text/html; charset=utf-8")
+
+
 @app.get("/health")
 async def health():
     return _json(200, {"status": "ok"})
