@@ -567,7 +567,7 @@ def _feature(text: str, ctx: Ctx, window):
         kinds.add("SIM_SWAP")
     if re.search(r"\bpassword\b.*\breset\b|\breset\b.*\bpassword\b", full):
         kinds.add("PASSWORD_RESET")
-    if re.search(r"\bdevice change|\bchanged (their |the )?device|\bmoved (the account |their account )?(from .* )?to a new device|\bnew device\b|\bswitched devices?\b", full):
+    if re.search(r"\bdevice change|\bchanged (their |the )?device|\bmoved (the account |their account )?(from .* )?to a new device|\bnew device\b|\bswitched devices?\b|\bdevice\b.*\b(changed|moved|switched) to\b", full):
         kinds.add("DEVICE_CHANGE")
     if re.search(r"\boutgoing payments?\b", full) and not kinds & {"TRANSFER", "MFS_CASHOUT", "CARD_TXN", "BILL_PAY"}:
         kinds |= {"TRANSFER", "MFS_CASHOUT", "CARD_TXN", "BILL_PAY"}
@@ -580,11 +580,12 @@ def _feature(text: str, ctx: Ctx, window):
         measure = "max"
     elif re.search(r"\b(different|distinct|separate|unique)\b", full):
         measure = "distinct"
-    elif re.search(r"\b(total|sum|combined|in all|altogether|add(ed)? up|adds up|summed|together)\b", full) and \
-            re.search(r"\bamounts?\b|\btaka\b|\bsum\b|\btotal\b", full):
+    elif (re.search(r"\b(total|sum|combined|in all|altogether|add(ed)? up|adds up|summed|together)\b", full) and
+          re.search(r"\bamounts?\b|\btaka\b|\bsum\b|\btotal\b", full)) or \
+            re.search(r"\b(sent|paid|spent|moved|transferred|cashed)( out)?\s+-?\d+\s*(taka|tk|bdt)\b", full):
         measure = "sum"
-    elif re.search(r"\bmemo\b|\bnote\b|\bmessage\b|\bmethod\b|\breset (was |were )?(done|made|carried out|performed) (by|via|through|using|over)\b|\bhow .* reset\b|\bwhich device\b|\bdevice (they|the customer) (moved|switched|changed) to\b|\bnew device (id|was|is)\b|\bthe new device\b", full) and \
-            re.search(r"\b(latest|last|most recent|previous|newest)\b", full) and window is None:
+    elif re.search(r"\bmemo\b|\bnote\b|\bmessage\b|\bmethod\b|\breset (was |were )?(done|made|carried out|performed) (by|via|through|using|over)\b|\bhow .* reset\b|\bwhich device\b|\bdevice\b.*\b(moved|switched|changed) to\b|\bnew device (id|was|is)\b|\bthe new device\b", full) and \
+            re.search(r"\b(latest|last|most recent|most recently|previous|prior|newest|earlier)\b", full) and window is None:
         measure = "latest"
     elif re.search(r"\bminutes?\b", full) and window is None and re.search(
             r"\b(since|ago|passed|elapsed|gone by|have passed|has passed|how long)\b", full):
@@ -606,6 +607,8 @@ def _feature(text: str, ctx: Ctx, window):
             dfield, key = "account_id", "payee"
     else:
         key = _key_of(re.sub(r"\b(new|old) device\b", " ", full))
+        if measure == "latest" and kinds == {"DEVICE_CHANGE"}:
+            key = "customer"  # "the device the customer changed to" names the value, not the key
         if "CARD_TXN" in kinds and re.search(r"\bcard\b(?! payments?| transactions?| purchases?| charges?)", full):
             key = "card"
 
@@ -827,7 +830,7 @@ def compile_leaf(text: str, ctx: Ctx) -> dict:
     full = _expand(t, ctx)
 
     looks_history = window is not None or re.search(
-        r"\b(number of|how many|times|largest|biggest|highest|total|sum|different|distinct|latest|most recent|last)\b"
+        r"\b(number of|how many|times|largest|biggest|highest|total|sum|different|distinct|latest|most recent|most recently|last|previous|prior)\b"
         r"|\bminutes? (since|ago)\b|\bminutes? (have|has) passed\b|\bswapped\b|\breset\b|\bchanged (their |the )?device\b|\bmoved\b",
         full) is not None
 
@@ -847,6 +850,9 @@ def compile_leaf(text: str, ctx: Ctx) -> dict:
             fact = ef or ("unknown:" + re.sub(r"\s+", "_", raw)[:60])
     if fact is None:
         fact = _event_field(rest, _expand(t, ctx), op, value)
+        if fact in ("event.memo", "event.method", "event.device_id") and re.search(
+                r"\b(previous|prior|latest|last|most recent|most recently|earlier|changed to|moved to|switched to)\b", full):
+            fact = "unknown:" + re.sub(r"\s+", "_", raw)[:60]
     if fact is None and looks_history:
         f = _feature(t, ctx, window)
         if f not in ("UNKNOWN", "AMBIG", None):
