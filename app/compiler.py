@@ -631,6 +631,19 @@ def _operator(text: str, ctx: Ctx):
     m = re.search(r"\b(?:is|was|are)\s+not\s+(?:exactly\s+)?(?:the (?:number|integer) )?" + NUM + num_tail + r"\s*$", t)
     if m:
         return "neq", int(m.group(1)), t[:m.start()]
+    # "the merchant sells something other than "X"", "the merchant is in a country other than "BD""
+    m = re.search(r"\b(?:sells?|sold|deals? in)\s+(?:something other than|anything other than)\s+(" + VALUE_ATOM + r")\s*$", t) \
+        or re.search(r"\b(?:is|was)\s+(?:in|from|based in|located in)\s+a country other than\s+(" + VALUE_ATOM + r")\s*$", t)
+    if m:
+        return "neq", parse_value_atom(m.group(1), ctx), t[:m.start()]
+    # "the merchant sells "JEWELRY"", "the merchant is based in "AE"", "the bill is for "GAS""
+    q = r"(" + PH_OPEN + r"q\d+" + PH_CLOSE + r")\s*$"
+    m = re.search(r"\b(?:sells?|sold|deals? in)\s+" + q, t) \
+        or re.search(r"\b(?:is|was)\s+(?:based|located)\s+in\s+" + q, t) \
+        or re.search(r"\bmerchant (?:is|was)\s+(?:in|from)\s+" + q, t) \
+        or re.search(r"\bbill(?: payment)? (?:is|was)\s+for\s+(?:an?\s+)?" + q, t)
+    if m:
+        return "eq", parse_value_atom(m.group(1), ctx), t[:m.start()]
     m = re.search(r"\b(?:done|made|carried out|performed|reset|happened)\s+(?:by|via|through|using|with|over)\s+(" + VALUE_ATOM + r")\s*$", t) \
         or re.search(r"\b(?:happened|happens|took place|takes place|was made|is made|was done|is done)\s+(?:in|at|from)\s+(" + PH_OPEN + r"q\d+" + PH_CLOSE + r")\s*$", t) \
         or re.search(r"\b(?:in|of|under|from) the (?:category|categories|merchant category|biller category)\s+(" + PH_OPEN + r"q\d+" + PH_CLOSE + r")\s*$", t)
@@ -676,7 +689,8 @@ def _feature(text: str, ctx: Ctx, window):
         kinds.add("SIM_SWAP")
     if re.search(r"\bpassword\b.*\breset\b|\breset\b.*\bpassword\b", full):
         kinds.add("PASSWORD_RESET")
-    if re.search(r"\bdevice change|\bchanged (their |the )?device|\bmoved (the account |their account )?(from .* )?to a new device|\bnew device\b|\bswitched devices?\b|\bdevice\b.*\b(changed|moved|switched) to\b", full):
+    if re.search(r"\bdevice change|\bchanged (their |the )?device|\bmoved (the account |their account )?(from .* )?to a new device|\bnew device\b|\bswitched devices?\b|\bdevice\b.*\b(changed|moved|switched) to\b"
+                 r"|\bdevices? (was |were |has been |had been |got )?(changed|switched|replaced)\b|\bchanged devices?\b", full):
         kinds.add("DEVICE_CHANGE")
     if re.search(r"\boutgoing payments?\b", full) and not kinds & {"TRANSFER", "MFS_CASHOUT", "CARD_TXN", "BILL_PAY"}:
         kinds |= {"TRANSFER", "MFS_CASHOUT", "CARD_TXN", "BILL_PAY"}
@@ -716,8 +730,8 @@ def _feature(text: str, ctx: Ctx, window):
             dfield, key = "account_id", "payee"
     else:
         key = _key_of(re.sub(r"\b(new|old) device\b", " ", full))
-        if measure == "latest" and kinds == {"DEVICE_CHANGE"}:
-            key = "customer"  # "the device the customer changed to" names the value, not the key
+        if measure in ("latest", "since") and kinds == {"DEVICE_CHANGE"}:
+            key = "customer"  # "the device the customer changed to" / "the device was changed" name the change, not the key
         if "CARD_TXN" in kinds and re.search(r"\bcard\b(?! payments?| transactions?| purchases?| charges?)", full):
             key = "card"
 
@@ -833,8 +847,10 @@ def _event_field(subj: str, full: str, op, value):
     if re.search(r"\bmerchant\b", s):
         if re.search(r"\bcountry\b|\bbased\b|\blocated\b", s):
             return "event.merchant.country"
-        if re.search(r"\bcategory\b|\bsells?\b|\bkind of\b|\btype of\b|\bbusiness\b", s):
+        if re.search(r"\bcategory\b|\bsells?\b|\bsold\b|\bdeals? in\b|\bkind of\b|\btype of\b|\bbusiness\b", s):
             return "event.merchant.category"
+        if re.search(r"\bmerchant (?:is|was) (?:in|from)\b", s):
+            return "event.merchant.country"
         return "event.merchant.id"
     if re.search(r"\bbill(er)?\b", s):
         return "event.biller_category"
@@ -1021,8 +1037,20 @@ def _packed_clause(raw: str, ctx: Ctx, leaf: dict):
     return allk[0] if len(allk) == 1 else {"all": allk}
 
 
+ELLIPSIS_RE = re.compile(r"^\s*(?:it is |is |was |are |it's )?(?:the (?:number|integer) )?-?\d+"
+                         r"(?:\s+(?:taka|tk|bdt|minutes?|days?|percent))?\s*(?:" + OL + "|" + OM + r")\s*$")
+
+
 def compile_leaf(text: str, ctx: Ctx) -> dict:
+    # "the hour is 1 or more and 5 or less": a bare bound reuses the subject of the comparison before it
+    prev = getattr(ctx, "last_numeric", None)
+    if prev and ELLIPSIS_RE.match(text):
+        op, value, _ = _operator(text, ctx)
+        if op in ("gte", "lte") and isinstance(value, int):
+            return {"fact": prev, "op": op, "value": value}
     leaf = _compile_leaf_inner(text, ctx)
+    if "fact" in leaf and leaf["op"] in ("gt", "gte", "lt", "lte") and not leaf["fact"].startswith("unknown:"):
+        ctx.last_numeric = leaf["fact"]
     if "fact" in leaf and leaf["op"] == "not_missing":
         return {"not": {"fact": leaf["fact"], "op": "is_missing", "value": None}}
     if "fact" in leaf and leaf["op"] == "not_contains":
@@ -1248,9 +1276,16 @@ KIND_INTRO2_RE = re.compile(
     + r"(?:\s*(?:,\s*)?(?:or|and)\s+" + MONEY_KINDS + r")*)\s+(?P<w>where|in which|that|whose|when|if)\b")
 
 
+# "For MFS cash-outs, if ...", "On card payments, when ...": only at the start of a sentence.
+KIND_INTRO3_RE = re.compile(
+    r"(?:^|(?<=[.;:]\s))(?:for|on|with)\s+(?P<k>" + MONEY_KINDS
+    + r"(?:\s*(?:,\s*)?(?:or|and)\s+" + MONEY_KINDS + r")*)\s*,?\s+(?:(?:this|it|the rule) applies\s+(?:only\s+)?)?"
+    r"(?P<w>where|in which|that|whose|when|if)\b")
+
+
 def _kind_intro(low: str):
     """'For any transfer where ...' / 'Look for MFS cash-outs where ...': the kind is part of the condition."""
-    m = KIND_INTRO_RE.search(low) or KIND_INTRO2_RE.search(low)
+    m = KIND_INTRO_RE.search(low) or KIND_INTRO2_RE.search(low) or KIND_INTRO3_RE.search(low)
     if not m:
         return low, None
     kinds = _kind_list(m.group("k"))
