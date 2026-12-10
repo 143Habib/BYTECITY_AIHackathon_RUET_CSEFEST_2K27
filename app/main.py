@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
@@ -10,6 +11,29 @@ from .session import REGISTRY
 from .validation import Invalid, validate_accounts, validate_shape
 
 app = FastAPI(title="Night Watch")
+
+
+async def _keepalive(url: str):
+    """Free hosting sleeps after ~15 idle minutes and loses in-memory state; a
+    periodic request to our own public /health keeps the single instance awake."""
+    import asyncio
+
+    import httpx
+    async with httpx.AsyncClient(timeout=10) as c:
+        while True:
+            await asyncio.sleep(int(os.environ.get("NW_KEEPALIVE_SECONDS", "240")))
+            try:
+                await c.get(url.rstrip("/") + "/health")
+            except Exception:
+                pass
+
+
+@app.on_event("startup")
+async def _startup():
+    import asyncio
+    url = os.environ.get("NW_KEEPALIVE_URL") or os.environ.get("RENDER_EXTERNAL_URL")
+    if url and os.environ.get("NW_KEEPALIVE", "1") != "0":
+        asyncio.get_running_loop().create_task(_keepalive(url))
 
 
 def _json(status: int, body: dict) -> Response:
