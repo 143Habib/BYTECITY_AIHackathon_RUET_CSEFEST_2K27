@@ -484,6 +484,8 @@ def _find_window(text: str):
     pats = [
         r"\b(?:in|within|during|over|across|for)?\s*the\s+(?:last\s+|past\s+|previous\s+|preceding\s+|prior\s+)?(\d+)\s+minutes?\s+(?:before|prior to|leading up to|preceding|ahead of|up to)\b(?:\s+(?:this|the|it|that)\b(?:\s+(?:one|event|payment|transfer|transaction|cash[\s-]?out|login|attempt|card payment|bill payment|current one|current event|request))?)?",
         r"\b(?:in|within|during|over|across|for)\s+the\s+(?:last|past|previous|preceding|prior)\s+(\d+)\s+minutes?\b",
+        r"\b(?:in|within|during|over|across|for)?\s*(?:the|a)\s+(\d+)[\s-]minutes?\s+(?:window|period|span|interval)\s+(?:before|prior to|leading up to|preceding|up to|ending (?:at|with))\b(?:\\s+(?:this|the|it|that)\\b(?:\\s+(?:one|event|payment|transfer|transaction|cash[\\s-]?out|login|attempt|card payment|bill payment|current one|current event|request))?)?",
+        r"\bfrom\s+(\d+)\s+minutes?\s+before\s+(?:this|it|the current)(?:\s+(?:one|event|payment|transfer|transaction))?\s+(?:up\s+)?(?:to|until|till)\s+(?:this|it|now|the current)(?:\s+(?:one|event|payment|transfer|transaction))?\b",
     ]
     for p in pats:
         m = re.search(p, text)
@@ -862,7 +864,7 @@ def compile_leaf(text: str, ctx: Ctx) -> dict:
         if f not in ("UNKNOWN", "AMBIG", None):
             fact = f
         elif window is not None or re.search(r"\bnumber of\b|\bhow many\b|\bdifferent\b|\bdistinct\b", full):
-            ef = None if window is not None else _event_field(rest, _expand(t, ctx), op, value)
+            ef = None if (window is not None or re.search(r"\bminutes?\b", full)) else _event_field(rest, _expand(t, ctx), op, value)
             fact = ef or ("unknown:" + re.sub(r"\s+", "_", raw)[:60])
     if fact is None:
         fact = _event_field(rest, _expand(t, ctx), op, value)
