@@ -34,3 +34,18 @@ def test_negated_outcomes(outcome, freeze, stop):
 def test_outcome_first_bare_stop():
     r = compile_rule_text("Hold it as mule activity and stop, when the amount is at least 5000 Taka.")
     assert r["when"] == W and r["stop"] is True
+
+
+@pytest.mark.parametrize("outcome,decision,reason", [
+    ("don't approve it; hold it as mule activity and keep checking the rest.", "HOLD", "MULE_ACTIVITY"),
+    ("do not decline it, just hold it as mule activity and keep checking the rest.", "HOLD", "MULE_ACTIVITY"),
+    ("hold it, not as mule activity but as a social engineering scam, and keep checking the rest.", "HOLD",
+     "SOCIAL_ENGINEERING_SCAM"),
+    ("hold it rather than decline it, as mule activity, and keep checking the rest.", "HOLD", "MULE_ACTIVITY"),
+    ("instead of approving it, hold it as mule activity and keep checking the rest.", "HOLD", "MULE_ACTIVITY"),
+    ("hold it as mule activity (not card testing) and keep checking the rest.", "HOLD", "MULE_ACTIVITY"),
+])
+def test_negated_decision_and_reason_words(outcome, decision, reason):
+    r = compile_rule_text(C + outcome)
+    assert r["when"] == W
+    assert (r["then"]["decision"], r["then"]["reason"]) == (decision, reason)

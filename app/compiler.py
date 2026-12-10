@@ -78,15 +78,22 @@ def _decision_word(w: str) -> str:
     return "DECLINE"
 
 
+NEG_OUT_BEFORE = re.compile(r"\b(?:not|never|don't|do not|dont|rather than|instead of)\s+(?:as\s+)?(?:an?\s+)?$")
+NEG_DECISION_RE = re.compile(r"(?:,\s*|;\s*|\band\s+|\bbut\s+)?\b(?:don't|do not|dont|never|not|rather than|instead of)\s+"
+                             r"(?:approv\w*|hold\w*|held|declin\w*)(?:\s+(?:it|this|this one|the payment))?\b,?")
+
+
 def extract_outcome(low: str):
     reason = None
     rspan = None
     for pat, code in REASONS:
-        m = re.search(r"\b" + pat + r"\b", low)
-        if m:
+        for m in re.finditer(r"\b" + pat + r"\b", low):
+            if NEG_OUT_BEFORE.search(low[max(0, m.start() - 30):m.start()]):
+                continue  # "not as mule activity", "rather than as card testing"
             if rspan is None or m.start() < rspan[0]:
                 reason, rspan = code, (m.start(), m.end())
-    decs = list(DECISION_RE.finditer(low))
+            break
+    decs = [d for d in DECISION_RE.finditer(low) if not NEG_OUT_BEFORE.search(low[max(0, d.start() - 30):d.start()])]
     if not decs:
         raise CompileError("no decision")
     dmatch = None
@@ -131,6 +138,8 @@ OUTCOME_STRIP = [
 
 
 def _strip_outcome_tail(s: str) -> str:
+    s = NEG_DECISION_RE.sub(" ", s)
+    s = re.sub(r"(?:,\s*|\band\s+)?\bnot as (?:an? )?(?:" + "|".join(p for p, _ in REASONS) + r")\b", " ", s)
     prev = None
     while prev != s:
         prev = s
