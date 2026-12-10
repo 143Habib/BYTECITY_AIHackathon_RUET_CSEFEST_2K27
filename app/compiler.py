@@ -1266,6 +1266,28 @@ def normalise(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+def _norm_numbers(t: str) -> str:
+    """Amounts as people write them (outside quotes): 50,000 / 1,00,000 / Tk 500 / BDT 500 / 50k / 1.5 lakh / 2 crore."""
+    def _grp(m):
+        return m.group(0).replace(",", "")
+    # 1,000 / 50,000 / 1,000,000 and the Indian 1,00,000 / 10,00,000 (no space after the commas)
+    t = re.sub(r"(?<![\d,.])(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?!\d|,\d)", _grp, t)
+    # currency before the number
+    t = re.sub(r"(?i)(?:\btk\.?|\bbdt|৳)\s*(\d+)", r"\1 taka", t)
+    t = re.sub(r"(\d+)\s*৳", r"\1 taka", t)
+
+    def _mult(m):
+        n = float(m.group(1)) * {"k": 1000, "thousand": 1000, "lakh": 100000, "lac": 100000, "lakhs": 100000,
+                                 "crore": 10000000, "crores": 10000000}[m.group(2).lower()]
+        if n != int(n):
+            return m.group(0)
+        return str(int(n))
+    t = re.sub(r"(?i)\b(\d+(?:\.\d+)?)\s*(k|thousand|lakhs?|lac|crores?)\b", _mult, t)
+    # 50000.00 -> 50000
+    t = re.sub(r"\b(\d+)\.0+\b", r"\1", t)
+    return t
+
+
 MONEY_KINDS = r"(?:mfs cash[\s-]?outs?|cash[\s-]?outs?|card payments?|bill payments?|transfers?)"
 KIND_INTRO_RE = re.compile(
     r"(?:^|(?<=[.;:,]\s)|(?<=\s))(?:look(?:ing)?\s+(?:out\s+)?for|watch\s+(?:out\s+)?for|catch|check|for|on)\s+"
@@ -1354,6 +1376,7 @@ def compile_rule_text(text: str) -> dict:
         ctx.quotes.append(m.group(1))
         return f"{PH_OPEN}q{len(ctx.quotes) - 1}{PH_CLOSE}"
     t = re.sub(r'"([^"]*)"', _q, t)
+    t = _norm_numbers(t)
     low = t.lower()
     low = _rewrite_connectives(low)
     low, intro_kinds = _kind_intro(low)
