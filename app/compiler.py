@@ -1017,7 +1017,14 @@ def compile_leaf(text: str, ctx: Ctx) -> dict:
         return {"not": {"fact": leaf["fact"], "op": "is_missing", "value": None}}
     if "fact" in leaf and leaf["op"] == "not_contains":
         return {"not": {"fact": leaf["fact"], "op": "contains_any", "value": leaf["value"]}}
+    if "fact" in leaf and leaf["fact"] in BOOL_FACTS and leaf["op"] in ("eq", "neq") \
+            and isinstance(leaf["value"], str) and leaf["value"] not in ctx.quotes:
+        # a yes/no fact compared with a stray word ("the payee is new the customer is a student")
+        raise CompileError(f"a yes/no fact compared with a word: {text.strip()}")
     return leaf
+
+
+BOOL_FACTS = {"counterparty.is_new", "counterparty.confirmed_fraud", "txn.geo_is_home", "event.success"}
 
 
 def _compile_leaf_inner(text: str, ctx: Ctx) -> dict:

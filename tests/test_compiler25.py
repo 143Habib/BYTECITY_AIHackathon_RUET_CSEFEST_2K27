@@ -28,3 +28,13 @@ def test_one_or_more_of_these():
 def test_unjoined_second_clause_fails(text):
     with pytest.raises(Exception):
         compile_rule_text(text)
+
+
+def test_yes_no_fact_with_stray_word_fails():
+    with pytest.raises(Exception):
+        compile_rule_text("If the payee is new the customer is a student" + E)
+
+
+def test_yes_no_fact_typed_values_kept():
+    assert compile_rule_text('If whether the payee is new is the string "yes"' + E)["when"]["value"] == "yes"
+    assert compile_rule_text("If whether the payee is new is the number 1" + E)["when"]["value"] == 1
