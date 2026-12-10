@@ -1,124 +1,169 @@
-# Night Watch — Byte City AI Hackathon (RUET CSE Fest 2K27, Mission 01)
+# Night Watch
 
-A real-time rule engine for the fictional Byte City Bank. The grader streams the events of
-many simulated banking nights to `POST /decide`; for each event the service puts it in its
-place in the night, keeps balances / holds / freezes / history, compiles the risk desk's
-**spoken English rules** into exact rules, evaluates them, and answers synchronously.
+**A stateful fraud decision API for the fictional Byte City Bank.**
 
-- Live base URL: `https://bytecity-night-watch-bd58.onrender.com`
-- Endpoints: `GET /health` → `{"status":"ok"}` · `POST /decide` → one decision per event · `GET /` → a short JSON description
+Byte City AI Hackathon · RUET CSE Fest 2K27 · Mission 01
+
+Night Watch turns the risk desk’s English rules into executable conditions. It processes events in sequence and returns an `APPROVE`, `HOLD`, `DECLINE`, or `ACK` response with the matching rules, reason codes, and relevant facts.
+
+[Live API](https://bytecity-night-watch-bd58.onrender.com/) · [Health check](https://bytecity-night-watch-bd58.onrender.com/health) · [Try it in your browser](#try-it-in-your-browser) · [Run locally](#run-locally)
+
+## API
+
+Use `https://bytecity-night-watch-bd58.onrender.com` as the grader’s base URL.
+
+| Method and path | Response |
+| --- | --- |
+| `GET /` | Service description and available endpoints |
+| `GET /health` | `200` with `{"status":"ok"}` |
+| `POST /decide` | Accepts one JSON event and returns the corresponding decision or contract error |
+
+### Try it in your browser
+
+1. Open the [live API](https://bytecity-night-watch-bd58.onrender.com/) in Chrome or Edge.
+2. On that tab, open the Developer Tools Console with **Ctrl+Shift+J** on Windows or **Option+Command+J** on macOS.
+3. Review and run the script below. It creates a fresh simulated session on every run. Look for `SESSION_START 200` with `ACK`, then `TRANSFER 200` with `HOLD` and `balance_after: 65000`.
+
+<details>
+<summary>Show the browser demo script</summary>
+
+```javascript
+(async () => {
+  const session_id = `browser-${crypto.randomUUID()}`;
+  const account_id = 'A-DEMO';
+  const customer_id = 'C-DEMO';
+  const send = async (event) => {
+    const response = await fetch('/decide', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id, ...event }),
+    });
+    const body = await response.json();
+    console.log(event.type, response.status, body);
+    if (!response.ok) throw new Error(`${event.type} failed: ${response.status}`);
+    return body;
+  };
+
+  const start = await send({
+    type: 'SESSION_START', seq: 1,
+    ts: '2026-12-10T22:30:00+06:00', received_at: '2026-12-10T22:30:00+06:00',
+    config: {
+      night_start: '2026-12-10T22:30:00+06:00', night_end: '2026-12-11T04:00:00+06:00',
+      hold_capacity_per_hour: 5, gap_timeout_ms: 1500,
+      accounts: [{ account_id, customer_id, balance: 80000 }],
+      rules: {
+        version: 'DEMO-1', default: { decision: 'APPROVE', reason: 'NONE' },
+        rules: [{
+          id: 'R-DEMO-HOLD', priority: 10, enabled: true,
+          text: 'If the amount is at least 10000 Taka, hold it as mule activity and keep checking the rest.',
+        }],
+      },
+    },
+  });
+  if (start.decision !== 'ACK') throw new Error('Expected ACK');
+
+  const transfer = await send({
+    type: 'TRANSFER', seq: 2, account_id, amount: 15000,
+    ts: '2026-12-10T22:31:00+06:00', received_at: '2026-12-10T22:31:00+06:00',
+    rail: 'NPSB', device_id: 'D-DEMO', geo: 'Dhaka',
+    customer: {
+      id: customer_id, segment: 'SALARIED', age_band: '26-35', avg_monthly_out: 30000,
+      home_geo: 'Dhaka', account_age_days: 1460, last_active_days: 1,
+    },
+    counterparty: {
+      account_id: 'X-DEMO', bank: 'Demo Bank', name: 'Demo Traders', first_seen: null,
+    },
+  });
+  if (transfer.decision !== 'HOLD' || transfer.balance_after !== 65000) {
+    throw new Error('Expected HOLD with 65,000 BDT available');
+  }
+  console.info('Night Watch demo passed');
+})();
+```
+
+</details>
+
+The demo seeds an account with 80,000 BDT and asks the engine to hold a simulated 15,000 BDT transfer. The hold reserves funds, leaving 65,000 BDT available. Opening `/decide` directly in the address bar sends a `GET` request and returns `405 Method Not Allowed`.
+
+## How it works
+
+```mermaid
+flowchart TD
+    Event["Incoming event"] --> Validate["Validate the event"]
+    Validate --> Sequence["Order events by session and sequence number"]
+    Sequence --> Apply["Evaluate and apply the event"]
+    Rules["Risk desk rule text"] --> Compiler["Compile conditions"]
+    Compiler --> Apply
+    Apply --> Result["Store and return the response"]
+```
+
+| Component | Responsibility |
+| --- | --- |
+| [HTTP and validation](app/main.py) | Parses request bodies and applies the event schema in [`validation.py`](app/validation.py). Unknown input fields are dropped before evaluation. |
+| [Session sequencer](app/session.py) | Buffers out-of-order events per night. A duplicate with the same projected payload replays the prior result. A conflicting payload returns `409 PAYLOAD_MISMATCH`, and a skipped sequence arriving after the gap deadline returns `409 STALE_SEQ`. |
+| [Rule compiler](app/compiler.py) | Maps English conditions to typed operators, facts, thresholds, and logical groups. An [optional Claude fallback](app/llm.py) handles unresolved text and validates its output before use. |
+| [Facts and evaluator](app/features.py) | Implements 49 feature keys and 8 built-in facts. The [evaluator](app/evaluator.py) checks the rules in priority and ID order and supports stopping at a matching rule. |
+| [Ledger and decisions](app/engine.py) | Tracks available balances, holds, freezes, analyst verdicts, and hourly hold capacity. A hold reserves funds. A `FRAUD` verdict releases an open hold, and a `LEGIT` verdict captures it. |
+
+The engine checks account freezes and available funds before evaluating payment rules. It applies hold capacity and any resulting freeze before recording the outcome. Per-session serialization lets independent nights progress concurrently while each night applies one ledger update at a time.
 
 ## Run locally
 
+Use Python 3.12 and one Uvicorn worker. Session state lives in the worker’s memory.
+
 ```bash
-python -m pip install -r requirements.txt          # Python 3.12
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
+python -m pip install -r requirements.txt
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
 ```
 
-Exactly **one worker process**: a night's state lives in that process's memory.
+```bash
+curl http://localhost:8000/health
+python -m pytest tests -q
+```
 
-Tests and replay:
+### Replay the official practice night
+
+Save `Night_Watch_Night_0.json` from the organizer’s problem ZIP as `fixtures/night0.json`. The replay harness checks the expected status and decision fields and sends the out-of-order wave concurrently.
 
 ```bash
-python -m pytest tests -q                              # ~440 unit, end-to-end and fuzz tests
-python -m tests.replay fixtures/night0.json             # replay a night in-process
+python -m tests.replay fixtures/night0.json
 python -m tests.replay fixtures/night0.json https://bytecity-night-watch-bd58.onrender.com
 ```
 
-`fixtures/night0.json` is the official practice night (Night_Watch_Night_0.json from the
-problem ZIP); it is not committed — copy it there to run the replay.
-
-### Environment variables (all optional)
-
-| Variable | Meaning |
-| --- | --- |
-| `ANTHROPIC_API_KEY` | Enables the LLM fallback for rule texts the deterministic compiler cannot fully read |
-| `NW_LLM_MODEL` | Model for the fallback, default `claude-opus-5-5` |
-| `NW_LLM_TIMEOUT` / `NW_LLM_EFFORT` | Fallback timeout in seconds (default 4) and effort (default `low`) |
-| `NW_KEEPALIVE_URL` / `NW_KEEPALIVE` | Self `/health` ping so a free instance never sleeps (uses `RENDER_EXTERNAL_URL` on Render; `NW_KEEPALIVE=0` disables) |
+The test suite also exercises rule paraphrases, combinations of logical operators, ledger effects, duplicate handling, and session isolation.
 
 ## Deployment
 
-Render web service (Singapore), Python 3.12.8, build `pip install -r requirements.txt`, start
-`uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`. `render.yaml`, `Dockerfile`
-and `Procfile` are included for other hosts. HTTPS is terminated by the platform.
+The grader URL points to the Render service. Use `GET /health` for the health check and one instance with one worker to keep all events for a night in the same process. A process restart clears active session state.
 
-## Architecture
+| Setting | Value |
+| --- | --- |
+| Runtime | Python 3.12.8 |
+| Build command | `pip install -r requirements.txt` |
+| Start command | `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1` |
+| Health check | `/health` |
 
-```
-app/main.py        HTTP layer, raw-body JSON parsing, contract error bodies
-app/validation.py  strict per-type validation and typed projection (unknown fields dropped)
-app/session.py     per-night sequencer: reorder by seq, duplicates, gap timeout, STALE_SEQ
-app/engine.py      ledger + decision pipeline, hold capacity, freeze, analyst verdicts
-app/features.py    the 49 feature keys and 8 built-in facts of the keyword table
-app/compiler.py    deterministic English -> rule compiler
-app/llm.py         optional, validated Claude fallback for unreadable rule texts
-app/evaluator.py   condition evaluation with the strict missing/type semantics
-tests/             compiler paraphrases, engine end-to-end tests, replay harness
-```
+The repository includes [`render.yaml`](render.yaml), a [`Dockerfile`](Dockerfile), and a [`Procfile`](Procfile).
 
-**Ordering.** Each night has an asyncio lock and a single drain loop that applies events in
-`seq` order; HTTP handlers only await a shared Future, so a duplicate that arrives while its
-first copy is still buffered gets the same answer. When a higher seq is buffered, the missing
-slots are given up `gap_timeout_ms` after the earliest buffered arrival (a monotonic deadline
-that later arrivals do not extend); a given-up seq later answers `409 STALE_SEQ`. A completed
-seq with a different payload answers `409 PAYLOAD_MISMATCH`. The duplicate fingerprint is the
-projected event without `received_at`. Invalid events (400) change nothing and do not take
-their seq's turn; a 422 does. Nights never block one another.
+<details>
+<summary>Optional environment variables</summary>
 
-**Ledger.** One synchronous step per event commits the money effect, the history entry and the
-stored response, so a burst of concurrent requests for one account can never double-spend.
-Pipeline (Problem Statement §10.2): incoming credit → frozen → funds → rules → hourly hold
-capacity (Dhaka clock hour, never reclaimed) → freeze → apply and store. HOLD reserves; FRAUD
-releases an open hold, LEGIT captures it and credits an INTERNAL receiver; a FRAUD verdict on
-any processed TRANSFER marks its payee as confirmed fraud.
+| Variable | Purpose |
+| --- | --- |
+| `ANTHROPIC_API_KEY` | Enables the Claude fallback for unresolved rule text. |
+| `NW_LLM_MODEL` | Fallback model. Defaults to `claude-opus-5-5`. |
+| `NW_LLM_TIMEOUT` / `NW_LLM_EFFORT` | Defaults to four seconds and `low` effort. |
+| `NW_KEEPALIVE_URL` / `NW_KEEPALIVE` | Configures the periodic health ping. Uses `RENDER_EXTERNAL_URL` when available. Set `NW_KEEPALIVE=0` to disable it. |
 
-**Rules.** Enabled rules run in `(priority, id)` order; a matching stop rule ends evaluation.
-Facts of every enabled rule are computed first (memoised), so short-circuiting never hides a
-graded fact; `event.*` and names outside the keyword table are never echoed. When several rules
-match, the decision is the most severe (DECLINE > HOLD > APPROVE) and `reason_codes` are the
-matched rules' reasons in evaluation order, de-duplicated, `NONE` dropped (`["NONE"]` if empty).
-FREEZE fires when the final decision is DECLINE and a matched DECLINE rule says freeze.
+</details>
 
-**Compiler.** Quoted literals are extracted verbatim; the outcome (decision, reason, freeze,
-stop) is read from the fixed outcome words; the condition span is cut out (condition-first,
-outcome-first or outcome-in-the-middle); phrases that contain and/or/commas ("or less",
-"is missing or null", value lists, event-kind lists, parentheticals, "including this one")
-are protected; a recursive-descent parser handles both/either/all of these/any one of these/
-it is not the case that; each leaf is mapped to a keyword by its meaning (event kinds, key
-entity, window, measure, filter, current-event inclusion) plus a typed operator and value.
-A phrase naming something the table does not define compiles to a fact that is always missing.
-An unreadable rule never sinks the ruleset: it is dropped (never matches) and the night gets
-an ACK. With `ANTHROPIC_API_KEY` set, a rule whose parse failed or left an unknown phrase is
-sent once to Claude with the keyword table; the JSON is accepted only if every fact, operator,
-number, window and literal checks out against the table and the text.
+## Behavior notes
 
-Safety rules in the compiler: a numeric comparison never lands on a boolean/enum fact (the
-phrase is split instead: "a card payment made online for at least 5000 Taka"); a "not" the
-parser cannot place fails the rule rather than compiling the positive; a past event's memo,
-method or device is never read as the current event's field; a value list stops at a clause
-boundary. An event kind said in the condition ("it's an MFS cash-out of more than 20000 Taka",
-"For any transfer where ...") is kept unless the rest of the condition only exists on that kind
-(Night 0's "a transfer to a payee they have never paid before" stays `counterparty.is_new`).
+- If multiple matching rules give different outcomes, the most severe decision wins: `DECLINE`, then `HOLD`, then `APPROVE`.
+- Rule windows use event time. Hold capacity uses the Dhaka clock hour, and resolving a hold does not restore capacity for that hour.
+- Timestamps use `YYYY-MM-DDTHH:MM:SS+06:00`. The service rejects deliveries where `received_at` precedes `ts`.
+- When one rule remains unreadable, the compiler can skip that rule and acknowledge the ruleset. The ruleset-level `422 COMPILATION_FAILED` response preserves the previous active rules after a failed update.
 
-Testing the compiler: ~250 paraphrase cases written to the desk conventions of Rule Language
-§1.7 (every keyword-table Meaning, enums in plain words, types, empty lists, nesting, every
-outcome/stop wording), plus a fuzz test that composes 186 proven single conditions with
-both/either/not/lists and six outcome placements and checks the exact AST.
+## Credits
 
-## Assumptions (where the documents leave room)
-
-- Several matching rules with different decisions: most severe wins (see above).
-- `received_at` earlier than `ts` is an impossible value → `400 INVALID_FIELD`.
-- Timestamps must be exactly `YYYY-MM-DDTHH:MM:SS+06:00`.
-- Consecutive missing seqs are given up together at one deadline.
-- An MFS cash-out has no `device_id` (extra fields are ignored), so it never counts for device keys.
-
-## Tech stack and credits
-
-Python 3.12, FastAPI 0.111, Uvicorn 0.30, httpx 0.27, pytest 8.2, Anthropic Python SDK 2.19
-(optional fallback, model `claude-opus-5-5`). Hosting: Render.
-
-**AI tools used:** Claude Code (Anthropic, model Claude Opus 5.5) as the AI coding assistant
-during the build window; Claude Opus 5.5 via the Anthropic API as the optional runtime
-fallback for compiling rule texts.
+Built with Python, FastAPI, Uvicorn, HTTPX, and pytest for Byte City AI Hackathon at RUET CSE Fest 2K27. The team used Claude Code with Claude Opus 5.5 during development. Claude Opus 5.5 is also the optional runtime compiler fallback.
