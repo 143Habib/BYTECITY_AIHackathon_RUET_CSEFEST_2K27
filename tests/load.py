@@ -1,6 +1,6 @@
 """Load / timing smoke test against a deployed service.
 
-    python -m tests.load https://bytecity-night-watch.onrender.com
+    python -m tests.load https://bytecity-night-watch-bd58.onrender.com
 
 Runs several nights at once, each with a 30-request burst on one account sent in random
 order, plus a dropped seq (gap timeout) and a late copy (STALE_SEQ). Prints latencies.

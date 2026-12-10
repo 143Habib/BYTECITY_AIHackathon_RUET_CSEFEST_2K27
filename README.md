@@ -5,7 +5,7 @@ many simulated banking nights to `POST /decide`; for each event the service puts
 place in the night, keeps balances / holds / freezes / history, compiles the risk desk's
 **spoken English rules** into exact rules, evaluates them, and answers synchronously.
 
-- Live base URL: `https://bytecity-night-watch.onrender.com`
+- Live base URL: `https://bytecity-night-watch-bd58.onrender.com`
 - Endpoints: `GET /health` → `{"status":"ok"}` · `POST /decide` → one decision per event
 
 ## Run locally
@@ -22,7 +22,7 @@ Tests and replay:
 ```bash
 python -m pytest tests -q                              # 87 unit / end-to-end tests
 python -m tests.replay fixtures/night0.json             # replay a night in-process
-python -m tests.replay fixtures/night0.json https://bytecity-night-watch.onrender.com
+python -m tests.replay fixtures/night0.json https://bytecity-night-watch-bd58.onrender.com
 ```
 
 `fixtures/night0.json` is the official practice night (Night_Watch_Night_0.json from the
