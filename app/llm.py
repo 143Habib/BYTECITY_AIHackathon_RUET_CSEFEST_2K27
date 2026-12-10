@@ -52,6 +52,8 @@ Wording conventions: "X or more"/"at least X" = gte; "X or less"/"no more than X
 "is one of" = in; "is none of" = not_in; "contains any of these, ignoring case" = contains_any; "both..and"/"all of these" = all; "either..or"/"any one of these" = any.
 "the number 1" means integer 1; "the string \\"7000\\"" means string "7000"; quoted text is a string literal kept exactly.
 Plain-word enums: rails NPSB/BEFTN/RTGS/INTERNAL; segments STUDENT/SALARIED/BUSINESS/ELDERLY/EXPAT_FAMILY/GENERAL; age bands "18-25","26-35","36-45","46-59","60+" ("aged 60 or more" = eq "60+"); entry modes ONLINE/POS; event types TRANSFER, MFS_CASHOUT, CARD_TXN, BILL_PAY, LOGIN, ...
+Event kinds: "it's an MFS cash-out of more than 20000 Taka" = all[event.type eq "MFS_CASHOUT", event.amount gt 20000]; but drop the kind when the rest only exists on that kind anyway: "it's a transfer to a payee they have never paid before" = counterparty.is_new eq true only.
+A value of an earlier event (the previous transfer's memo, the device of the latest device change, the method of the latest reset) is a feature (f.last_memo, f.new_device, ...), never an event.* field.
 Ignore the outcome part (approve/hold/decline, reason, freeze, stop): translate only the condition.
 If a phrase names something not defined below (a risk score, a window that is not listed, ...), use the fact "unknown:<short name>".
 Facts:
