@@ -1203,6 +1203,39 @@ def _with_kinds(when: dict, kinds: list) -> dict:
     return {"all": [tleaf, when]}
 
 
+UNLESS_RE = re.compile(r"\b(?:unless|except (?:when|if|where|in case)|except for when|excluding when|other than when|"
+                       r"but not (?:if|when|where))\b")
+OR_SAFE_RE = re.compile(r"\bor (?:less|fewer|lower|earlier|smaller|below|under|more|greater|higher|larger|longer|older|above|"
+                        r"bigger|over|later)\b|\bmissing or null\b|\bnull or missing\b")
+
+
+def _rewrite_connectives(low: str) -> str:
+    """'unless X' / 'except when X' -> not X; 'neither A nor B' -> not (A or B); 'A but B' -> A and B;
+    'not all of these' -> it is not the case that all of these."""
+    low = re.sub(r"\bneither\b", "it is not the case that either", low)
+    low = re.sub(r"\bnor\b", "or", low)
+    low = re.sub(r"(?<![a-z])(?<!is )not (?=(?:all of these|any one of these|any of these|both)\b)",
+                 "it is not the case that ", low)
+    low = re.sub(r",?\s+but\s+(?!not (?:if|when|where)\b)", " and ", low)
+    while True:
+        m = UNLESS_RE.search(low)
+        if not m:
+            break
+        tail = low[m.end():]
+        end = re.search(r"[,.;:]", tail)
+        clause = tail[:end.start()] if end else tail
+        if re.search(r"\b(and|or|both|either|all of|any one of|any of)\b", OR_SAFE_RE.sub(" ", clause)):
+            raise CompileError("an 'unless' clause with several conditions is ambiguous")
+        before = low[:m.start()]
+        cond_before = any(mm.start() < m.start() for mm in INTRO_RE.finditer(low)) or \
+            (before.strip(" ,") != "" and not re.search(r"\b(approve|hold|decline)\b", before))
+        if cond_before:
+            low = before.rstrip(" ,") + " and it is not the case that" + tail
+        else:
+            low = before + "if it is not the case that" + tail
+    return low
+
+
 def compile_rule_text(text: str) -> dict:
     ctx = Ctx()
     t = normalise(text)
@@ -1212,6 +1245,7 @@ def compile_rule_text(text: str) -> dict:
         return f"{PH_OPEN}q{len(ctx.quotes) - 1}{PH_CLOSE}"
     t = re.sub(r'"([^"]*)"', _q, t)
     low = t.lower()
+    low = _rewrite_connectives(low)
     low, intro_kinds = _kind_intro(low)
     decision, reason, freeze, stop, dmatch, rspan = extract_outcome(low)
     cond_text = condition_span(low, dmatch, rspan)
