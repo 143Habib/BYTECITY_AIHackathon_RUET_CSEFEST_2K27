@@ -292,6 +292,9 @@ def protect(cond: str, ctx: Ctx) -> str:
     # comparison phrases containing "or"
     s = re.sub(r"\b(?:more|greater|higher|larger|bigger) than or equal to\b|\b(?:equal to|the same as) or (?:more|greater|higher|larger|bigger) than\b", "at least", s)
     s = re.sub(r"\b(?:less|fewer|lower|smaller) than or equal to\b|\b(?:equal to|the same as) or (?:less|fewer|lower|smaller) than\b", "at most", s)
+    # "N minutes ago or earlier" is N or more minutes ago
+    s = re.sub(r"\bago,?\s+or (?:earlier|before|longer ago|further back)\b", f"ago {KW_OPEN}om{KW_CLOSE} ", s)
+    s = re.sub(r"\bago,?\s+or (?:later|after|more recently|sooner)\b", f"ago {KW_OPEN}ol{KW_CLOSE} ", s)
     s = re.sub(r"\bor (less|fewer|lower|earlier|smaller|below|under)\b", f" {KW_OPEN}ol{KW_CLOSE} ", s)
     s = re.sub(r"\bor (more|greater|higher|larger|longer|older|above|bigger|over|later)\b", f" {KW_OPEN}om{KW_CLOSE} ", s)
     # contains any
@@ -565,8 +568,8 @@ def _operator(text: str, ctx: Ctx):
         (r"(?:the (?:number|integer) )?" + NUM + num_tail + r"\s*" + OM, "gte"),
         (r"\b(?:is |are |was |were |has been |have been |of |made |sent |had )?(?:at least|no less than|not less than|no fewer than|not fewer than|a minimum of|minimum of)\s+(?:the (?:number|integer) )?" + NUM, "gte"),
         (r"\b(?:is |are |was |were |of )?(?:at most|no more than|not more than|a maximum of|maximum of|no greater than|not greater than|no higher than)\s+(?:the (?:number|integer) )?" + NUM, "lte"),
-        (r"\b(?:is |are |was |were |of )?(?:more than|greater than|higher than|larger than|bigger than|over|above|exceeds?|exceeding)\s+(?:the (?:number|integer) )?" + NUM, "gt"),
-        (r"\b(?:is |are |was |were |of )?(?:less than|fewer than|lower than|smaller than|under|below)\s+(?:the (?:number|integer) )?" + NUM, "lt"),
+        (r"\b(?:is |are |was |were |of )?(?:more than|greater than|higher than|larger than|bigger than|older than|over|above|exceeds?|exceeding)\s+(?:the (?:number|integer) )?" + NUM, "gt"),
+        (r"\b(?:is |are |was |were |of )?(?:less than|fewer than|lower than|smaller than|younger than|newer than|under|below)\s+(?:the (?:number|integer) )?" + NUM, "lt"),
     ]
     for p, op in pats:
         m = re.search(p, t)
@@ -770,7 +773,7 @@ def _event_field(subj: str, full: str, op, value):
         return "event.customer.age_band"
     if re.search(r"\bsegment\b", s) or (op in ("eq", "neq", "in", "not_in") and _is_enum_of(value, "segment")):
         return "event.customer.segment"
-    if re.search(r"\bopened\b|\baccount age\b|\baccount'?s? age\b|\baccount is .* days old\b|\bdays old\b|\bdays since the (customer'?s? )?account\b|\b(been )?open for\b", s):
+    if re.search(r"\bopened\b|\baccount age\b|\baccount'?s? age\b|\baccount is .* days old\b|\bdays old\b|\bdays since the (customer'?s? )?account\b|\baccount (is|was) (older|younger|newer) than\b|\baccount (is|was)\s+\S*val\S*\s+days?\b|\b(been )?open for\b", s):
         return "event.customer.account_age_days"
     if re.search(r"\blast active\b|\binactive\b|\blast activity\b|\bsince .* active\b|\bdormant for\b|\bwas last seen\b", s):
         return "event.customer.last_active_days"
