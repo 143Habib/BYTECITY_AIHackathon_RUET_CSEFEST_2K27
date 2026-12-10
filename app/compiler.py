@@ -1286,6 +1286,15 @@ def _norm_numbers(t: str) -> str:
     t = re.sub(r"(?i)\b(\d+(?:\.\d+)?)\s*(k|thousand|lakhs?|lac|crores?)\b", _mult, t)
     # 50000.00 -> 50000
     t = re.sub(r"\b(\d+)\.0+\b", r"\1", t)
+    # multiples of the monthly average are percentages of it: "3 times / twice / triple the average" -> N00 percent of
+    avg = r"(?=(?:the|their|its|this|his|her)\s+(?:customer'?s?\s+|account'?s?\s+)?(?:[\w-]+\s+){0,3}(?:average|avg|mean)\b)"
+    t = re.sub(r"(?i)\b(\d+)\s*(?:times|x)\s+(?:as much as\s+|of\s+)?" + avg, lambda m: f"{int(m.group(1)) * 100} percent of ", t)
+    t = re.sub(r"(?i)\b(\d+)\s*times\s+(or (?:more|less|greater|fewer))\s+(?:as much as\s+|of\s+)?" + avg,
+               lambda m: f"{int(m.group(1)) * 100} percent {m.group(2)} of ", t)
+    t = re.sub(r"(?i)\b(?:twice|double)\s+(?:as much as\s+)?" + avg, "200 percent of ", t)
+    t = re.sub(r"(?i)\b(?:triple|thrice|three times)\s+(?:as much as\s+)?" + avg, "300 percent of ", t)
+    t = re.sub(r"(?i)\b(exceeds|is more than|is above|is over|is greater than|is higher than)\s+" + avg,
+               "is more than 100 percent of ", t)
     # durations: 60 mins / 60min / 1 hour / 2 hrs / the last hour / half an hour -> minutes
     t = re.sub(r"(?i)\b(\d+)\s*(?:mins?\.?|minute)(?=\W|$)", r"\1 minutes", t)
     t = re.sub(r"(?i)\b(\d+)\s*(?:hours?|hrs?)\b", lambda m: f"{int(m.group(1)) * 60} minutes", t)
