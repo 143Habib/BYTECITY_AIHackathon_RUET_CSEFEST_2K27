@@ -288,7 +288,9 @@ def protect(cond: str, ctx: Ctx) -> str:
     s = re.sub(r"\b(any|one) of an empty list of conditions( (is|are) (met|true))?(,?\s*which is never true)?",
                f" {KW_OPEN}false{KW_CLOSE} ", s)
     # comparison phrases containing "or"
-    s = re.sub(r"\bor (less|fewer|lower|earlier|smaller|below)\b", f" {KW_OPEN}ol{KW_CLOSE} ", s)
+    s = re.sub(r"\b(?:more|greater|higher|larger|bigger) than or equal to\b|\b(?:equal to|the same as) or (?:more|greater|higher|larger|bigger) than\b", "at least", s)
+    s = re.sub(r"\b(?:less|fewer|lower|smaller) than or equal to\b|\b(?:equal to|the same as) or (?:less|fewer|lower|smaller) than\b", "at most", s)
+    s = re.sub(r"\bor (less|fewer|lower|earlier|smaller|below|under)\b", f" {KW_OPEN}ol{KW_CLOSE} ", s)
     s = re.sub(r"\bor (more|greater|higher|larger|longer|older|above|bigger|over|later)\b", f" {KW_OPEN}om{KW_CLOSE} ", s)
     # contains any
     s = re.sub(r"\bcontains? (at least one|any one|any) of (these|the following|the words|the strings|these words|these strings|the values)?\s*(words|strings|values|phrases)?\s*,?\s*(when |while )?(ignoring|ignores|regardless of|disregarding|not counting) (the )?(upper/lower |letter )?case\s*:?",
@@ -538,6 +540,11 @@ def _operator(text: str, ctx: Ctx):
     # numeric comparisons
     num_tail = r"(?:\s+(?:taka|tk|bdt|minutes?|mins?|times?|days?|hours?|o'clock|percent|per cent|%|ago|old|payments?|transfers?|logins?|attempts?|cash[\s-]?outs?|events?|people|customers?|devices?|agents?|accounts?|senders?|different|distinct|or so|full|whole))*"
     pats = [
+        (r"\b(?:is |are |was |were )?not (?:more than|greater than|higher than|larger than|bigger than|over|above)\s+(?:the (?:number|integer) )?" + NUM, "lte"),
+        (r"\b(?:is |are |was |were )?not (?:less than|fewer than|lower than|smaller than|under|below)\s+(?:the (?:number|integer) )?" + NUM, "gte"),
+        (r"\b(?:does not|doesn't|do not|don't|did not|didn't) (?:exceed|go over|go above|top)\s+(?:the (?:number|integer) )?" + NUM, "lte"),
+        (r"\b(?:does not|doesn't|do not|don't|did not|didn't) (?:reach|hit|meet)\s+(?:the (?:number|integer) )?" + NUM, "lt"),
+        (r"\b(?:reach(?:es|ed)?|hits?|meets?)\s+(?:the (?:number|integer) )?" + NUM, "gte"),
         (r"(?:the (?:number|integer) )?" + NUM + num_tail + r"\s*" + OL, "lte"),
         (r"(?:the (?:number|integer) )?" + NUM + num_tail + r"\s*" + OM, "gte"),
         (r"\b(?:is |are |was |were |has been |have been |of |made |sent |had )?(?:at least|no less than|not less than|no fewer than|not fewer than|a minimum of|minimum of)\s+(?:the (?:number|integer) )?" + NUM, "gte"),
@@ -554,6 +561,9 @@ def _operator(text: str, ctx: Ctx):
         or re.search(r"\b(?:does not|doesn't|do not|don't) (?:equal|match)\s+(" + VALUE_ATOM + r")\s*$", t)
     if m:
         return "neq", parse_value_atom(m.group(1), ctx), t[:m.start()]
+    m = re.search(r"\b(?:is|was|are|were)\s+not\s+(?:exactly\s+)?(?:the (?:number|integer) )?" + NUM + num_tail + r"\s*$", t)
+    if m:
+        return "neq", int(m.group(1)), t[:m.start()]
     m = re.search(r"\b(?:done|made|carried out|performed|reset|happened)\s+(?:by|via|through|using|with|over)\s+(" + VALUE_ATOM + r")\s*$", t) \
         or re.search(r"\b(?:happened|happens|took place|takes place|was made|is made|was done|is done)\s+(?:in|at|from)\s+(" + PH_OPEN + r"q\d+" + PH_CLOSE + r")\s*$", t) \
         or re.search(r"\b(?:in|of|under|from) the (?:category|categories|merchant category|biller category)\s+(" + PH_OPEN + r"q\d+" + PH_CLOSE + r")\s*$", t)
@@ -877,8 +887,12 @@ def _leaf_facts(cond, out):
 
 
 NEG_RE = re.compile(r"\b(not|never|isn't|wasn't|aren't|weren't|doesn't|didn't|hasn't|haven't|hadn't)\b")
+NEG_CMP_RE = re.compile(
+    r"\b(?:not|never) (?:more|greater|higher|larger|bigger|less|fewer|lower|smaller) than\b"
+    r"|\bnot (?:over|above|under|below)\b"
+    r"|\b(?:does not|doesn't|do not|don't|did not|didn't) (?:exceed|go over|go above|top|reach|hit|meet)\b")
 NEG_OK_RE = re.compile(r"\b(never|not|hasn't|hadn't|haven't|has not|had not)\s+(been\s+)?(paid|sent money to|transferred to)\b"
-                       r"|\bnot counting\b|\bno (more|less|fewer|greater|higher|lower) than\b|\bnot (more|less|fewer|greater|higher|lower) than\b")
+                       r"|\bnot counting\b|\b(?:were|was|did|are|is) not (?:successful|succeed(?:ed)?|succeeding)\b|\bno (more|less|fewer|greater|higher|lower) than\b|\bnot (more|less|fewer|greater|higher|lower) than\b")
 
 
 SEG_SIG = r"\b(elderly|students?|salaried|business|expat[\s_-]famil(?:y|ies)|general)(?:'s)?\s+(?:customers?|accounts?|persons?|people|clients?)\b"
@@ -953,6 +967,10 @@ def compile_leaf(text: str, ctx: Ctx) -> dict:
     if "fact" in leaf and leaf["op"] == "eq" and leaf["value"] is not False and NEG_RE.search(raw) \
             and not NEG_OK_RE.search(raw) and not leaf["fact"].startswith("unknown:"):
         raise CompileError(f"negation not understood: {raw}")
+    if "fact" in leaf and leaf["op"] in ("gt", "gte", "lt", "lte") and not leaf["fact"].startswith("unknown:"):
+        rest = NEG_CMP_RE.sub(" ", NEG_OK_RE.sub(" ", raw))
+        if NEG_RE.search(rest):
+            raise CompileError(f"negation not understood: {raw}")
     return leaf
 
 
