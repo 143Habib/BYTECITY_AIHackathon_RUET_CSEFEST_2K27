@@ -524,7 +524,8 @@ def _operator(text: str, ctx: Ctx):
         or re.search(r"\b(?:does not|doesn't|do not|don't) (?:equal|match)\s+(" + VALUE_ATOM + r")\s*$", t)
     if m:
         return "neq", parse_value_atom(m.group(1), ctx), t[:m.start()]
-    m = re.search(r"\b(?:done|made|carried out|performed|reset|happened)\s+(?:by|via|through|using|with|over)\s+(" + VALUE_ATOM + r")\s*$", t)
+    m = re.search(r"\b(?:done|made|carried out|performed|reset|happened)\s+(?:by|via|through|using|with|over)\s+(" + VALUE_ATOM + r")\s*$", t) \
+        or re.search(r"\b(?:happened|happens|took place|takes place|was made|is made|was done|is done)\s+(?:in|at|from)\s+(" + PH_OPEN + r"q\d+" + PH_CLOSE + r")\s*$", t)
     if m:
         return "eq", parse_value_atom(m.group(1), ctx), t[:m.start()]
     m = re.search(r"\b(?:is|was|are)\s+(?:equal to|exactly|the same as|set to)\s+(" + VALUE_ATOM + r")\s*$", t) \
@@ -691,7 +692,7 @@ def _event_field(subj: str, full: str, op, value):
         return "counterparty.mins_since_beneficiary_add"
     if re.search(r"\bfirst paid\b|\bfirst (sent|paid) (money )?to\b|\bfirst payment to\b|\bfirst (seen|appeared|showed up|known|used|recorded)\b", s) and re.search(r"\bdays?\b", s):
         return "counterparty.first_seen_days"
-    if re.search(r"\bnever (paid|sent|transferred)\b|\bnew payee\b|\bpayee (is|being|was) new\b|\bis the payee new\b|\bnot paid (them|this payee|before)\b|\bhas not paid\b|\bhasn't paid\b|\bfirst time\b", s):
+    if re.search(r"\bnever (paid|sent|transferred)\b|\bnew payee\b|\bpayee (is|being|was) (not )?new\b|\bis the payee new\b|\bnot paid (them|this payee|before)\b|\bhas not paid\b|\bhasn't paid\b|\bfirst time\b", s):
         return "counterparty.is_new"
     if re.search(r"\bper ?cent\b|%|\bpercentage\b", s) and re.search(r"\bmonthly\b|\baverage\b", s):
         return "txn.amount_pct_of_monthly_avg"
@@ -709,7 +710,7 @@ def _event_field(subj: str, full: str, op, value):
         return "event.customer.age_band"
     if re.search(r"\bsegment\b", s) or (op in ("eq", "neq", "in", "not_in") and _is_enum_of(value, "segment")):
         return "event.customer.segment"
-    if re.search(r"\bopened\b|\baccount age\b|\baccount'?s? age\b|\baccount is .* days old\b|\bdays old\b|\bdays since the (customer'?s? )?account\b", s):
+    if re.search(r"\bopened\b|\baccount age\b|\baccount'?s? age\b|\baccount is .* days old\b|\bdays old\b|\bdays since the (customer'?s? )?account\b|\b(been )?open for\b", s):
         return "event.customer.account_age_days"
     if re.search(r"\blast active\b|\binactive\b|\blast activity\b|\bsince .* active\b|\bdormant for\b|\bwas last seen\b", s):
         return "event.customer.last_active_days"
@@ -748,7 +749,8 @@ def _event_field(subj: str, full: str, op, value):
         return "event.amount"
     if re.search(r"\bcustomer'?s? id\b|\bcustomer id\b|\bcustomer identifier\b", s):
         return "event.customer.id"
-    if re.search(r"\baccount id\b|\baccount number\b|\bown account\b", s):
+    if re.search(r"\baccount id\b|\baccount number\b|\bown account\b", s) or \
+            (has_str and re.search(r"^\s*(the|this|their|the customer'?s?) account\b", s)):
         return "event.account_id"
     if re.search(r"\bevent type\b|\btype of (event|payment)\b|\bkind of (event|payment)\b", s):
         return "event.type"
@@ -864,7 +866,13 @@ def compile_leaf(text: str, ctx: Ctx) -> dict:
     if op is None:
         # bare boolean statement about a boolean fact
         if fact in ("counterparty.is_new", "counterparty.confirmed_fraud", "txn.geo_is_home"):
-            neg = re.search(r"\b(not|never)\b", full) and fact != "counterparty.is_new"
+            if fact == "counterparty.is_new":
+                neg = re.search(r"\b(is|was)\s+not\s+(a\s+)?new\b|\b(isn't|wasn't)\s+(a\s+)?new\b|\bnot a new payee\b"
+                                r"|\b(already|previously|has|had) (been )?paid\b(?!.*\bnever\b)", full)
+            elif fact == "txn.geo_is_home":
+                neg = re.search(r"\b(not|never|isn't|wasn't|outside|away from|other than|elsewhere)\b", full)
+            else:
+                neg = re.search(r"\b(not|never|isn't|wasn't)\b", full)
             return {"fact": fact, "op": "eq", "value": not neg}
         raise CompileError(f"no operator: {raw}")
     value = _fix_value(fact, value)
@@ -885,7 +893,11 @@ def _assertion(full: str, ctx: Ctx):
     if m:
         return "event.customer.age_band", _enum_value("event.customer.age_band", m.group(1).strip())
     if re.search(r"\bconfirmed\b.*\bfraud", s):
-        return "counterparty.confirmed_fraud", True
+        neg = re.search(r"\b(not|never|isn't|wasn't|hasn't|haven't)\b", s)
+        return "counterparty.confirmed_fraud", not neg
+    if re.search(r"\b(has|have|had|already|previously)\s+(already\s+|previously\s+)?(paid|sent money to|transferred to)\b.*\bbefore\b", s) \
+            and not re.search(r"\b(never|not|hasn't|hadn't)\b", s):
+        return "counterparty.is_new", False
     if re.search(r"\bnever (paid|sent|transferred)\b|\bnew payee\b|\bhas not paid\b|\bhasn't paid\b|\bnot paid .* before\b|\bfor the first time\b", s):
         return "counterparty.is_new", True
     if re.search(r"\b(made|happening|happens|done|sent|initiated|is|was)\b.*\b(from|in|at)\b.*\b(home|usual)\b", s):
