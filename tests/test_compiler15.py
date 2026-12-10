@@ -61,3 +61,14 @@ def test_rule(text, when, then, stop):
     assert r["when"] == when
     assert (r["then"]["decision"], r["then"]["reason"], r["then"]["freeze"]) == then
     assert r["stop"] == stop
+
+
+@pytest.mark.parametrize("text", [
+    'If the merchant is not in the category "JEWELRY", hold it as mule activity and keep checking the rest.',
+    'If the event did not happen in "Dhaka", hold it as mule activity and keep checking the rest.',
+])
+def test_lost_negation_is_never_compiled_as_positive(text):
+    """A 'not' the parser cannot place must fail the rule (LLM fallback / never matches), not invert it."""
+    with pytest.raises(Exception):
+        r = compile_rule_text(text)
+        assert r["when"].get("op") != "eq", r

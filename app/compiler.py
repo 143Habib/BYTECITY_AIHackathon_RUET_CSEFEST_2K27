@@ -873,7 +873,22 @@ def _leaf_facts(cond, out):
     return out
 
 
+NEG_RE = re.compile(r"\b(not|never|isn't|wasn't|aren't|weren't|doesn't|didn't|hasn't|haven't|hadn't)\b")
+NEG_OK_RE = re.compile(r"\b(never|not|hasn't|hadn't|haven't|has not|had not)\s+(been\s+)?(paid|sent money to|transferred to)\b"
+                       r"|\bnot counting\b|\bno (more|less|fewer|greater|higher|lower) than\b|\bnot (more|less|fewer|greater|higher|lower) than\b")
+
+
 def compile_leaf(text: str, ctx: Ctx) -> dict:
+    leaf = _compile_leaf(text, ctx)
+    # a leaf that says "not" but came out as a plain positive equality lost its negation: never run it inverted
+    raw = text.strip()
+    if "fact" in leaf and leaf["op"] == "eq" and leaf["value"] is not False and NEG_RE.search(raw) \
+            and not NEG_OK_RE.search(raw) and not leaf["fact"].startswith("unknown:"):
+        raise CompileError(f"negation not understood: {raw}")
+    return leaf
+
+
+def _compile_leaf(text: str, ctx: Ctx) -> dict:
     raw = text.strip()
     # "it's an MFS cash-out of more than 20000 Taka": the kind is part of the condition unless the rest
     # can only be true for that kind anyway ("it's a transfer to a payee they have never paid before").
