@@ -40,10 +40,15 @@ DECISION_RE = re.compile(
     r"\b(approve|approves|approved|approving|hold|holds|holding|held|decline|declines|declined|declining)\b")
 STOP_TRUE_RE = re.compile(
     r"(do not|don't|dont|do n't|never|no need to)\s+(check|evaluate|look at|consider)\s+any\s+(further|more|other|later)\s+rules?"
-    r"|no further rules|stop checking|not check any further rules|skip (all )?(the )?(remaining|further|later) rules")
+    r"|no further rules|stop checking|not check any further rules|skip (all )?(the )?(remaining|further|later) rules"
+    r"|without (checking|evaluating|looking at|considering) any (further|more|other|later) rules?"
+    r"|no (more|other|later) rules?\b|(further|more|other|later|remaining) rules (are|is|will be|get) (not|never) (checked|evaluated|looked at)"
+    r"|nothing (further|else|more) is (checked|evaluated)|(do not|don't) check anything (further|else|more)")
 STOP_FALSE_RE = re.compile(
     r"keep (on )?checking|continue checking|carry on checking|check(ing)? the rest|go on checking|keep evaluating"
-    r"|continue (on )?(to|with) the (rest|remaining|next)|keep going")
+    r"|continue (on )?(to|with) the (rest|remaining|next)|keep going"
+    r"|(the )?(rest|remaining rules|other rules|later rules|rest of the rules) (are|is|will be|get) still (checked|evaluated)"
+    r"|go on to check|still check the rest|continue to check")
 FREEZE_RE = re.compile(r"\bfreez(e|es|ing)\b|\bfrozen\b")
 
 INTRO_RE = re.compile(
@@ -97,6 +102,8 @@ OUTCOME_STRIP = [
     r"(and\s+|,\s*)?(then\s+)?(do not|don't|dont|never)\s+(check|evaluate|look at|consider)\s+any\s+(further|more|other|later)\s+rules?",
     r"(and\s+|,\s*)?(then\s+)?(keep (on )?checking|continue checking|carry on checking|go on checking|keep evaluating)( the rest)?( of the rules)?",
     r"(and\s+|,\s*)?(also\s+)?freez(e|es|ing) (the|their|this|that) account",
+    r"(and\s+|,\s*|;\s*)?(then\s+)?without (checking|evaluating|looking at|considering) any (further|more|other|later) rules?",
+    r"(and\s+|,\s*|;\s*)?(then\s+)?(go on to check|continue to check|still check) the rest( of the rules)?",
     r"\bonce (that|this|it) (matches|is the case|happens)\b",
 ]
 
@@ -124,7 +131,13 @@ def condition_span(low: str, dmatch, rspan) -> str:
         else:
             break
     if intro_before is not None:
+        fz = FREEZE_RE.search(low, intro_before.end())
+        if fz and fz.start() < out_start and re.search(r"\b(is|be|gets|get|are)\s+$", low[:fz.start()]):
+            out_start = fz.start()
         cond = low[intro_before.end():out_start]
+        cond = re.sub(r"[\s,;]*(?:and\s+)?(?:then\s+)?(?:it|this|this one|the payment|the event|the transaction|the transfer|"
+                      r"this payment|this transfer|the account|their account)\s+(?:should|must|will|shall|is to|has to)?\s*"
+                      r"(?:be|is|gets|get|are)?\s*$", "", cond)
         cond = re.sub(r"[\s,]*(then|treat it|mark it|count it|you should|we should|please|,)?[\s,]*$", "",
                       cond)
         cond = re.sub(r"[\s,]*\bthen\s*$", "", cond)
