@@ -274,6 +274,8 @@ def protect(cond: str, ctx: Ctx) -> str:
     s = re.sub(r"\b(district|area)\s*(?:or|/)\s*(city|town)\b", r"\1", s)
     s = re.sub(r"\bwith both ends included\b", " ", s)
     # missing
+    s = re.sub(r"\b(is|are|was)\s+(not|never)\s+(either\s+)?(missing|null)(\s+or\s+(is\s+)?(null|missing))?\b"
+               r"|\b(is|are|was)\s+(present|provided|filled in)\b", f" {KW_OPEN}notmissing{KW_CLOSE} ", s)
     s = re.sub(r"\b(is|are|was)\s+(either\s+)?missing\s+or\s+(is\s+)?null\b", f" {KW_OPEN}ismissing{KW_CLOSE} ", s)
     s = re.sub(r"\b(is|are|was)\s+(either\s+)?null\s+or\s+missing\b", f" {KW_OPEN}ismissing{KW_CLOSE} ", s)
     # empty lists / groups
@@ -293,6 +295,10 @@ def protect(cond: str, ctx: Ctx) -> str:
     s = re.sub(r"\bor (less|fewer|lower|earlier|smaller|below|under)\b", f" {KW_OPEN}ol{KW_CLOSE} ", s)
     s = re.sub(r"\bor (more|greater|higher|larger|longer|older|above|bigger|over|later)\b", f" {KW_OPEN}om{KW_CLOSE} ", s)
     # contains any
+    s = re.sub(r"\b(?:does not|doesn't|do not|don't|did not|didn't|never)\s+contain (at least one|any one|any) of (these|the following|the words|the strings|these words|these strings|the values)?\s*(words|strings|values|phrases)?\s*,?\s*(when |while )?(ignoring|ignores|regardless of|disregarding|not counting) (the )?(upper/lower |letter )?case\s*:?",
+               f" {KW_OPEN}notcontains{KW_CLOSE} ", s)
+    s = re.sub(r"\b(?:does not|doesn't|do not|don't|did not|didn't|never)\s+(?:contain|mention|include)\s+(?=" + PH_OPEN + r"q\d+)", f" {KW_OPEN}notcontains{KW_CLOSE} ", s)
+    s = re.sub(r"\b(?:contains|mentions|includes)\s+(?=" + PH_OPEN + r"q\d+)", f" {KW_OPEN}contains{KW_CLOSE} ", s)
     s = re.sub(r"\bcontains? (at least one|any one|any) of (these|the following|the words|the strings|these words|these strings|the values)?\s*(words|strings|values|phrases)?\s*,?\s*(when |while )?(ignoring|ignores|regardless of|disregarding|not counting) (the )?(upper/lower |letter )?case\s*:?",
                f" {KW_OPEN}contains{KW_CLOSE} ", s)
     s = re.sub(r"\b(ignoring|regardless of) (the )?case,?\s*contains? (at least one|any one|any) of (these|the following)?\s*:?",
@@ -307,7 +313,7 @@ def protect(cond: str, ctx: Ctx) -> str:
     atom_end = r"(?=\s*(?:,|;|\.|:|$)|\s+(?:or|and|then|hold|decline|approve)\b)"
     atom = r"(?:" + VALUE_ATOM + r")" + atom_end
     list_re = re.compile(
-        r"(" + KW_OPEN + r"(?:in|notin|contains)" + KW_CLOSE + r")\s+(" + atom + r"(?:\s*(?:,|;)\s*(?:(?:or|and)\s+)?" + atom + r"|\s+(?:or|and)\s+" + atom + r")*)")
+        r"(" + KW_OPEN + r"(?:in|notin|contains|notcontains)" + KW_CLOSE + r")\s+(" + atom + r"(?:\s*(?:,|;)\s*(?:(?:or|and)\s+)?" + atom + r"|\s+(?:or|and)\s+" + atom + r")*)")
 
     def _l(m):
         items = re.split(r"\s*(?:,|;)\s*(?:(?:or|and)\s+)?|\s+(?:or|and)\s+", m.group(2).strip())
@@ -528,6 +534,16 @@ def _operator(text: str, ctx: Ctx):
     m = re.search(KW_OPEN + r"ismissing" + KW_CLOSE, t)
     if m:
         return "is_missing", None, t[:m.start()] + " " + t[m.end():]
+    m = re.search(KW_OPEN + r"notmissing" + KW_CLOSE, t)
+    if m:
+        return "not_missing", None, t[:m.start()] + " " + t[m.end():]
+    m = re.search(KW_OPEN + r"notcontains" + KW_CLOSE + r"\s*(?:" + PH_OPEN + r"l(\d+|empty)" + PH_CLOSE + r"|(.+)$)", t)
+    if m:
+        if m.group(1) is not None:
+            lst = [] if m.group(1) == "empty" else ctx.lists[int(m.group(1))]
+        else:
+            lst = [parse_value_atom(m.group(2).strip(), ctx)]
+        return "not_contains", lst, t[:m.start()] + " " + (t[m.end():] if m.group(1) is not None else "")
     m = re.search(KW_OPEN + r"(in|notin|contains)" + KW_CLOSE + r"\s*" + PH_OPEN + r"l(\d+|empty)" + PH_CLOSE, t)
     if m:
         op = {"in": "in", "notin": "not_in", "contains": "contains_any"}[m.group(1)]
@@ -561,7 +577,10 @@ def _operator(text: str, ctx: Ctx):
         or re.search(r"\b(?:does not|doesn't|do not|don't) (?:equal|match)\s+(" + VALUE_ATOM + r")\s*$", t)
     if m:
         return "neq", parse_value_atom(m.group(1), ctx), t[:m.start()]
-    m = re.search(r"\b(?:is|was|are|were)\s+not\s+(?:exactly\s+)?(?:the (?:number|integer) )?" + NUM + num_tail + r"\s*$", t)
+    m = re.search(r"\b(?:is|was|are|were)\s+not\s+(?:in the (?:category|categories|merchant category|biller category)\s+)?(" + PH_OPEN + r"q\d+" + PH_CLOSE + r"|the string " + PH_OPEN + r"q\d+" + PH_CLOSE + r")\s*$", t)
+    if m:
+        return "neq", parse_value_atom(m.group(1), ctx), t[:m.start()]
+    m = re.search(r"\b(?:is|was|are)\s+not\s+(?:exactly\s+)?(?:the (?:number|integer) )?" + NUM + num_tail + r"\s*$", t)
     if m:
         return "neq", int(m.group(1)), t[:m.start()]
     m = re.search(r"\b(?:done|made|carried out|performed|reset|happened)\s+(?:by|via|through|using|with|over)\s+(" + VALUE_ATOM + r")\s*$", t) \
@@ -952,6 +971,15 @@ def _packed_clause(raw: str, ctx: Ctx, leaf: dict):
 
 
 def compile_leaf(text: str, ctx: Ctx) -> dict:
+    leaf = _compile_leaf_inner(text, ctx)
+    if "fact" in leaf and leaf["op"] == "not_missing":
+        return {"not": {"fact": leaf["fact"], "op": "is_missing", "value": None}}
+    if "fact" in leaf and leaf["op"] == "not_contains":
+        return {"not": {"fact": leaf["fact"], "op": "contains_any", "value": leaf["value"]}}
+    return leaf
+
+
+def _compile_leaf_inner(text: str, ctx: Ctx) -> dict:
     if getattr(ctx, "in_type", False):
         leaf = _compile_leaf(text, ctx)
     else:

@@ -69,6 +69,8 @@ def test_rule(text, when, then, stop):
 ])
 def test_lost_negation_is_never_compiled_as_positive(text):
     """A 'not' the parser cannot place must fail the rule (LLM fallback / never matches), not invert it."""
-    with pytest.raises(Exception):
+    try:
         r = compile_rule_text(text)
-        assert r["when"].get("op") != "eq", r
+    except Exception:
+        return  # failing the rule is safe
+    assert r["when"].get("op") in ("neq", "not_in") or "not" in r["when"], r
