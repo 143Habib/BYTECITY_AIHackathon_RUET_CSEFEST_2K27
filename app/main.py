@@ -41,6 +41,12 @@ def _json(status: int, body: dict) -> Response:
                     status_code=status, media_type="application/json")
 
 
+@app.get("/")
+async def root():
+    return _json(200, {"service": "Night Watch fraud rule engine", "status": "ok",
+                       "endpoints": {"GET /health": "liveness", "POST /decide": "one event in, one decision out"}})
+
+
 @app.get("/health")
 async def health():
     return _json(200, {"status": "ok"})

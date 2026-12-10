@@ -311,6 +311,16 @@ def test_one_unreadable_rule_still_acks_and_keeps_the_rest(run, monkeypatch):
     run(go())
 
 
+def test_root_and_health(run):
+    async def go():
+        async with client() as c:
+            r = await c.get("/")
+            assert r.status_code == 200 and r.json()["status"] == "ok"
+            r = await c.get("/health")
+            assert r.status_code == 200 and r.json() == {"status": "ok"}
+    run(go())
+
+
 def test_undefined_fact_reads_missing(run, monkeypatch):
     """Rule Language 1.6 item 5: something the table does not define is a missing fact, never computed."""
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
