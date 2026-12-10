@@ -19,13 +19,19 @@ async def _keepalive(url: str):
     import asyncio
 
     import httpx
+    every = int(os.environ.get("NW_KEEPALIVE_SECONDS", "240"))
+    print(f"[keepalive] pinging {url.rstrip('/')}/health every {every}s", flush=True)
+    n = 0
     async with httpx.AsyncClient(timeout=10) as c:
         while True:
-            await asyncio.sleep(int(os.environ.get("NW_KEEPALIVE_SECONDS", "240")))
+            await asyncio.sleep(every)
+            n += 1
             try:
-                await c.get(url.rstrip("/") + "/health")
-            except Exception:
-                pass
+                r = await c.get(url.rstrip("/") + "/health")
+                if r.status_code != 200 or n % 15 == 1:   # first ping, then about hourly
+                    print(f"[keepalive] ping {n}: {r.status_code}", flush=True)
+            except Exception as exc:
+                print(f"[keepalive] ping {n} failed: {exc!r}", flush=True)
 
 
 @app.on_event("startup")
