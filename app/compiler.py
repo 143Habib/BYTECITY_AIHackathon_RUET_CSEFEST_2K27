@@ -790,8 +790,36 @@ def _filters(t: str):
     return filt, t
 
 
+def _kind_list(text: str):
+    """'a transfer or an MFS cash-out' -> ['TRANSFER', 'MFS_CASHOUT'] (None if anything else is said)."""
+    out, pos = [], 0
+    for m in re.finditer(KIND_ALT, text):
+        gap = text[pos:m.start()]
+        if not re.fullmatch(r"[\s,;]*(?:(?:or|and)\s+)?(?:(?:an?|the)\s+)?", gap):
+            return None
+        for pat, code in KIND_WORDS:
+            if re.fullmatch(pat, m.group(0)):
+                out.append(code)
+                break
+        pos = m.end()
+    if not out or not re.fullmatch(r"[\s,;.]*", text[pos:]):
+        return None
+    return out
+
+
+TYPE_SUBJ = (r"(?:it|this|this one|this event|this payment|the event|the payment|the transaction|the event type|"
+             r"the type of (?:the )?(?:event|payment|transaction)|the kind of (?:event|payment))")
+
+
 def compile_leaf(text: str, ctx: Ctx) -> dict:
     raw = text.strip()
+    m = re.fullmatch(TYPE_SUBJ + r"\s*(?:'s|is|was)?\s*(not\s+)?(?:(" + KW_OPEN + r"(?:in|notin)" + KW_CLOSE + r")\s*)?"
+                     + PH_OPEN + r"p(\d+)" + PH_CLOSE, raw)
+    if m:
+        kinds = _kind_list(ctx.parens[int(m.group(3))])
+        if kinds:
+            neg = bool(m.group(1)) != (m.group(2) == KW_OPEN + "notin" + KW_CLOSE)
+            return {"fact": "event.type", "op": "not_in" if neg else "in", "value": kinds}
     window, t = _find_window(raw)
     filt, t = _filters(t)
     ctx.filt = filt
@@ -834,6 +862,10 @@ def compile_leaf(text: str, ctx: Ctx) -> dict:
             return {"fact": fact, "op": "eq", "value": not neg}
         raise CompileError(f"no operator: {raw}")
     value = _fix_value(fact, value)
+    marks = (PH_OPEN, PH_CLOSE, KW_OPEN, KW_CLOSE)
+    if any(isinstance(x, str) and any(c in x for c in marks)
+           for x in (value if isinstance(value, list) else [value])):
+        raise CompileError(f"placeholder leaked into value: {raw}")
     if fact == "event.customer.age_band" and isinstance(value, int):
         # "aged 60 or more" is the enum "60+", not a number
         if value == 60 and op == "gte":
@@ -860,7 +892,7 @@ def _assertion(full: str, ctx: Ctx):
                         re.search(r"\bis an? " + pat + r" transfer\b|\b" + pat + r" transfer\b|\bthe rail is " + pat + r"\b", s):
                     return fact, v
             elif field == "segment":
-                if re.search(r"\b(customer|they|the customer)\b.*\b(is|are)\s+(an?\s+)?" + pat + r"\b|\b" + pat + r" customers?\b", s):
+                if re.search(r"\b(customer|they|the customer)\b.*\b(is|are|belongs? to|is in|is part of|comes? from|is from)\s+(an?\s+|the\s+)?" + pat + r"\b|\b" + pat + r" customers?\b", s):
                     return fact, v
             else:
                 if re.search(r"\b(made|used|paid|done|happens|is|was)\b.*\b" + pat + r"\b|\b" + pat + r" (payment|purchase|transaction)\b", s):
