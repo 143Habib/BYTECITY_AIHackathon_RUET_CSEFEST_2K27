@@ -605,6 +605,10 @@ def _operator(text: str, ctx: Ctx):
     for p, op in pats:
         m = re.search(p, t)
         if m:
+            after = t[m.end():]
+            if re.search(r"\b(?:the|a|an|their|its)\s+\w+(?:'s)?\s+(?:\w+\s+)?(?:is|are|was|were)\b", after) and \
+                    not re.search(r"\bwhose\b|\bwhere\b|\bwhich\b|\bthat\b|\bwhen\b", after):
+                raise CompileError(f"a second clause follows the comparison: {t}")
             return op, int(m.group(1)), t[:m.start()] + f" {KW_OPEN}val{KW_CLOSE} " + t[m.end():]
     # neq / eq with a value atom
     m = re.search(r"\b(?:is|was|are)\s+(?:not equal to|not the same as|different from|something other than|anything other than|other than)\s+(" + VALUE_ATOM + r")\s*$", t) \
@@ -1259,6 +1263,13 @@ OR_SAFE_RE = re.compile(r"\bor (?:less|fewer|lower|earlier|smaller|below|under|m
 def _rewrite_connectives(low: str) -> str:
     """'unless X' / 'except when X' -> not X; 'neither A nor B' -> not (A or B); 'A but B' -> A and B;
     'not all of these' -> it is not the case that all of these."""
+    low = re.sub(r"\band\s*/\s*or\b", "or", low)
+    art = r"(?=(?:the|it|it's|this|their|its|an?|they|he|she|there|both|either|all|any)\b)"
+    low = re.sub(r"\s+(?:&|\+|--|plus|while|whilst|along with|together with|as well as)\s+" + art, " and ", low)
+    if re.search(r"\s/\s+" + art, low):
+        raise CompileError("'/' between two conditions is ambiguous")
+    low = re.sub(r"\bone or more of (?:these|the following)(?: conditions)?(?: (?:holds?|is true|are true|applies|apply|is met|are met))?\s*:",
+                 "any one of these is true:", low)
     low = re.sub(r"\bneither\b", "it is not the case that either", low)
     low = re.sub(r"\bnor\b", "or", low)
     low = re.sub(r"(?<![a-z])(?<!is )not (?=(?:all of these|any one of these|any of these|both)\b)",
