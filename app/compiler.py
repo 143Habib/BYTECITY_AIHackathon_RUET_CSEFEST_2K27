@@ -346,6 +346,16 @@ def protect(cond: str, ctx: Ctx) -> str:
     # an element ends at a separator or the end; "3 or more different accounts" after the list is a new clause
     atom_end = r"(?=\s*(?:,|;|\.|:|$)|\s+(?:or|and|then|hold|decline|approve)\b)"
     atom = r"(?:" + VALUE_ATOM + r")" + atom_end
+    # "the rail is NPSB or RTGS", "sent by NPSB or RTGS", "the amount is 100 or 200 Taka": a spoken list of values
+    last = r"(?:" + VALUE_ATOM + r")(?=\s*(?:,|;|\.|:|$)|\s+(?:and|then|hold|decline|approve)\b)"
+    or_list = re.compile(r"\b(is|are|was|were|equals|by|via|through|using)\s+(not\s+)?(?:either\s+)?(?=(?:" + VALUE_ATOM
+                         + r")(?:\s*,\s*(?:" + VALUE_ATOM + r"))*\s*,?\s+or\s+" + last + r")")
+
+    def _or(m):
+        kw = "notin" if m.group(2) else "in"
+        verb = m.group(1) + " " if m.group(1) in ("by", "via", "through", "using") else ""
+        return f" {verb}{KW_OPEN}{kw}{KW_CLOSE} "
+    s = or_list.sub(_or, s)
     list_re = re.compile(
         r"(" + KW_OPEN + r"(?:in|notin|contains|notcontains)" + KW_CLOSE + r")\s+(" + atom + r"(?:\s*(?:,|;)\s*(?:(?:or|and)\s+)?" + atom + r"|\s+(?:or|and)\s+" + atom + r")*)")
 
