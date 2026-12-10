@@ -506,7 +506,7 @@ def _operator(text: str, ctx: Ctx):
         op = {"in": "in", "notin": "not_in", "contains": "contains_any"}[m.group(1)]
         return op, [parse_value_atom(m.group(2), ctx)], t[:m.start()]
     # numeric comparisons
-    num_tail = r"(?:\s+(?:taka|tk|bdt|minutes?|mins?|times?|days?|hours?|percent|per cent|%|ago|payments?|transfers?|logins?|attempts?|cash[\s-]?outs?|events?|people|customers?|devices?|agents?|accounts?|senders?|different|distinct|or so|full|whole))*"
+    num_tail = r"(?:\s+(?:taka|tk|bdt|minutes?|mins?|times?|days?|hours?|percent|per cent|%|ago|old|payments?|transfers?|logins?|attempts?|cash[\s-]?outs?|events?|people|customers?|devices?|agents?|accounts?|senders?|different|distinct|or so|full|whole))*"
     pats = [
         (r"(?:the (?:number|integer) )?" + NUM + num_tail + r"\s*" + OL, "lte"),
         (r"(?:the (?:number|integer) )?" + NUM + num_tail + r"\s*" + OM, "gte"),
@@ -686,7 +686,7 @@ def _event_field(subj: str, full: str, op, value):
         return "counterparty.confirmed_fraud"
     if re.search(r"\bbeneficiary\b|\bsaved (the )?payee\b|\badded (this|the) payee\b|\bsaved (it|them|this payee)\b", s) and re.search(r"\bminutes?\b", s):
         return "counterparty.mins_since_beneficiary_add"
-    if re.search(r"\bfirst paid\b|\bfirst (sent|paid) (money )?to\b|\bfirst payment to\b", s) and re.search(r"\bdays?\b", s):
+    if re.search(r"\bfirst paid\b|\bfirst (sent|paid) (money )?to\b|\bfirst payment to\b|\bfirst (seen|appeared|showed up|known|used|recorded)\b", s) and re.search(r"\bdays?\b", s):
         return "counterparty.first_seen_days"
     if re.search(r"\bnever (paid|sent|transferred)\b|\bnew payee\b|\bpayee (is|being|was) new\b|\bis the payee new\b|\bnot paid (them|this payee|before)\b|\bhas not paid\b|\bhasn't paid\b|\bfirst time\b", s):
         return "counterparty.is_new"
@@ -735,11 +735,11 @@ def _event_field(subj: str, full: str, op, value):
         return "event.counterparty.name"
     if re.search(r"\bpayee'?s? account\b|\bpayee account\b|\breceiving account\b|\bdestination account\b", s):
         return "event.counterparty.account_id"
-    if re.search(r"\bcard\b", s) and has_str:
+    if re.search(r"\bcard\b", s) and (has_str or value == []):
         return "event.card_id"
-    if re.search(r"\bdevice\b", s) and has_str:
+    if re.search(r"\bdevice\b", s) and (has_str or value == []):
         return "event.device_id"
-    if re.search(r"\b(city|district|place|location|geo|made from|made in|happened in|from where)\b", s):
+    if re.search(r"\b(city|district|place|location|geo|area|region|made from|made in|happened in|from where)\b", s):
         return "event.geo"
     if re.search(r"\bamount\b|\btaka\b|\bsum of the payment\b|\bpayment is for\b|\bfor \S+ taka\b", s):
         return "event.amount"
