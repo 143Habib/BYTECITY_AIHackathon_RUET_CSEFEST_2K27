@@ -914,7 +914,7 @@ NEG_CMP_RE = re.compile(
     r"|\bnot (?:over|above|under|below)\b"
     r"|\b(?:does not|doesn't|do not|don't|did not|didn't) (?:exceed|go over|go above|top|reach|hit|meet)\b")
 NEG_OK_RE = re.compile(r"\b(never|not|hasn't|hadn't|haven't|has not|had not)\s+(been\s+)?(paid|sent money to|transferred to)\b"
-                       r"|\bnot counting\b|\b(?:were|was|did|are|is) not (?:successful|succeed(?:ed)?|succeeding)\b|\bno (more|less|fewer|greater|higher|lower) than\b|\bnot (more|less|fewer|greater|higher|lower) than\b")
+                       r"|\bnot counting\b|\b(?:did not|didn't) fail\b|\b(?:were|was|did|are|is) not (?:successful|succeed(?:ed)?|succeeding)\b|\bno (more|less|fewer|greater|higher|lower) than\b|\bnot (more|less|fewer|greater|higher|lower) than\b")
 
 
 SEG_SIG = r"\b(elderly|students?|salaried|business|expat[\s_-]famil(?:y|ies)|general)(?:'s)?\s+(?:customers?|accounts?|persons?|people|clients?)\b"
@@ -1100,7 +1100,11 @@ def _compile_leaf(text: str, ctx: Ctx) -> dict:
     if fact == "event.customer.age_band" and isinstance(value, int):
         # "aged 60 or more" is the enum "60+", not a number
         if value == 60 and op == "gte":
+            if re.search(r"\b(not|isn't|wasn't|aren't|never)\b", raw):
+                return {"fact": fact, "op": "neq", "value": "60+"}
             return {"fact": fact, "op": "eq", "value": "60+"}
+        if value == 60 and op == "lt" and not re.search(r"\b(not|isn't|wasn't|aren't|never)\b", raw):
+            return {"fact": fact, "op": "neq", "value": "60+"}
     if op in ("gt", "gte", "lt", "lte") and isinstance(value, int) and fact in NON_NUMERIC_FACTS:
         return _compound_amount(rest, op, value, ctx, raw)
     return {"fact": fact, "op": op, "value": value}
@@ -1133,6 +1137,12 @@ def _compound_amount(rest: str, op, value, ctx: Ctx, raw: str):
 
 def _assertion(full: str, ctx: Ctx):
     s = full
+    if re.search(r"^(?:the |this |that )?(?:login|log-in|sign-in|login attempt)\s+(?:failed|was unsuccessful|was not successful|"
+                 r"did not succeed|didn't succeed|was a failure)$", s.strip()):
+        return "event.success", False
+    if re.search(r"^(?:the |this |that )?(?:login|log-in|sign-in|login attempt)\s+(?:succeeded|was successful|did not fail|"
+                 r"didn't fail|worked)$", s.strip()):
+        return "event.success", True
     m = re.search(r"\baged\s+(18\s*(?:-|to)\s*25|26\s*(?:-|to)\s*35|36\s*(?:-|to)\s*45|46\s*(?:-|to)\s*59|60\s*(?:\+|" + OM + r"|or older|or over|and over|and older|plus))", s)
     if m:
         return "event.customer.age_band", _enum_value("event.customer.age_band", m.group(1).strip())
