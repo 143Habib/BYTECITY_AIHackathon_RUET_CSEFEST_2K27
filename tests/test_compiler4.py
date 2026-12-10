@@ -44,7 +44,7 @@ CASES = [
      {'fact': 'account.balance', 'op': 'lt', 'value': 1000},
      ('APPROVE', 'NONE', False), False),
     ('If the memo is missing or null and it is a transfer of at least 40000 Taka, hold it as mule activity and keep checking the rest.',
-     {'all': [{'fact': 'event.memo', 'op': 'is_missing', 'value': None}, {'fact': 'event.amount', 'op': 'gte', 'value': 40000}]},
+     {'all': [{'fact': 'event.memo', 'op': 'is_missing', 'value': None}, {'all': [{'fact': 'event.type', 'op': 'eq', 'value': 'TRANSFER'}, {'fact': 'event.amount', 'op': 'gte', 'value': 40000}]}]},
      ('HOLD', 'MULE_ACTIVITY', False), False),
     ('If the payee bank is something other than "Sonali Bank", approve it with no fraud reason and keep checking the rest.',
      {'fact': 'event.counterparty.bank', 'op': 'neq', 'value': 'Sonali Bank'},

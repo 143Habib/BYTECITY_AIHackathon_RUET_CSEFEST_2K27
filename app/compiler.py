@@ -285,7 +285,7 @@ def protect(cond: str, ctx: Ctx) -> str:
                f" {KW_OPEN}false{KW_CLOSE} ", s)
     # comparison phrases containing "or"
     s = re.sub(r"\bor (less|fewer|lower|earlier|smaller|below)\b", f" {KW_OPEN}ol{KW_CLOSE} ", s)
-    s = re.sub(r"\bor (more|greater|higher|larger|longer|older|above|bigger|over)\b", f" {KW_OPEN}om{KW_CLOSE} ", s)
+    s = re.sub(r"\bor (more|greater|higher|larger|longer|older|above|bigger|over|later)\b", f" {KW_OPEN}om{KW_CLOSE} ", s)
     # contains any
     s = re.sub(r"\bcontains? (at least one|any one|any) of (these|the following|the words|the strings|these words|these strings|the values)?\s*(words|strings|values|phrases)?\s*,?\s*(when |while )?(ignoring|ignores|regardless of|disregarding|not counting) (the )?(upper/lower |letter )?case\s*:?",
                f" {KW_OPEN}contains{KW_CLOSE} ", s)
@@ -525,7 +525,7 @@ def _operator(text: str, ctx: Ctx):
         op = {"in": "in", "notin": "not_in", "contains": "contains_any"}[m.group(1)]
         return op, [parse_value_atom(m.group(2), ctx)], t[:m.start()]
     # numeric comparisons
-    num_tail = r"(?:\s+(?:taka|tk|bdt|minutes?|mins?|times?|days?|hours?|percent|per cent|%|ago|old|payments?|transfers?|logins?|attempts?|cash[\s-]?outs?|events?|people|customers?|devices?|agents?|accounts?|senders?|different|distinct|or so|full|whole))*"
+    num_tail = r"(?:\s+(?:taka|tk|bdt|minutes?|mins?|times?|days?|hours?|o'clock|percent|per cent|%|ago|old|payments?|transfers?|logins?|attempts?|cash[\s-]?outs?|events?|people|customers?|devices?|agents?|accounts?|senders?|different|distinct|or so|full|whole))*"
     pats = [
         (r"(?:the (?:number|integer) )?" + NUM + num_tail + r"\s*" + OL, "lte"),
         (r"(?:the (?:number|integer) )?" + NUM + num_tail + r"\s*" + OM, "gte"),
@@ -544,7 +544,8 @@ def _operator(text: str, ctx: Ctx):
     if m:
         return "neq", parse_value_atom(m.group(1), ctx), t[:m.start()]
     m = re.search(r"\b(?:done|made|carried out|performed|reset|happened)\s+(?:by|via|through|using|with|over)\s+(" + VALUE_ATOM + r")\s*$", t) \
-        or re.search(r"\b(?:happened|happens|took place|takes place|was made|is made|was done|is done)\s+(?:in|at|from)\s+(" + PH_OPEN + r"q\d+" + PH_CLOSE + r")\s*$", t)
+        or re.search(r"\b(?:happened|happens|took place|takes place|was made|is made|was done|is done)\s+(?:in|at|from)\s+(" + PH_OPEN + r"q\d+" + PH_CLOSE + r")\s*$", t) \
+        or re.search(r"\b(?:in|of|under|from) the (?:category|categories|merchant category|biller category)\s+(" + PH_OPEN + r"q\d+" + PH_CLOSE + r")\s*$", t)
     if m:
         return "eq", parse_value_atom(m.group(1), ctx), t[:m.start()]
     m = re.search(r"\b(?:is|was|are)\s+(?:equal to|exactly|the same as|set to)\s+(" + VALUE_ATOM + r")\s*$", t) \
@@ -835,8 +836,59 @@ TYPE_SUBJ = (r"(?:it|this|this one|this event|this payment|the event|the payment
              r"the type of (?:the )?(?:event|payment|transaction)|the kind of (?:event|payment))")
 
 
+def _exclusive_to(fact: str, kind: str) -> bool:
+    """True when the fact only ever has a value on events of this kind (so naming the kind adds nothing)."""
+    if kind == "TRANSFER":
+        return fact.startswith(("counterparty.", "event.counterparty.")) or fact == "event.rail"
+    if kind == "CARD_TXN":
+        if fact.startswith("f.") and fact in SPECS and SPECS[fact].key == "card":
+            return True
+        return fact in ("event.entry_mode", "event.card_id") or fact.startswith("event.merchant.")
+    if kind == "BILL_PAY":
+        return fact == "event.biller_category"
+    if kind == "MFS_CASHOUT":
+        return fact == "event.agent_id"
+    return False
+
+
+def _leaf_facts(cond, out):
+    if "fact" in cond:
+        out.append(cond["fact"])
+    for k in ("all", "any"):
+        for c in cond.get(k, []):
+            _leaf_facts(c, out)
+    if "not" in cond:
+        _leaf_facts(cond["not"], out)
+    return out
+
+
 def compile_leaf(text: str, ctx: Ctx) -> dict:
     raw = text.strip()
+    # "it's an MFS cash-out of more than 20000 Taka": the kind is part of the condition unless the rest
+    # can only be true for that kind anyway ("it's a transfer to a payee they have never paid before").
+    m = re.match(TYPE_SUBJ + r"\s*(?:'s|is|was)\s+(?:an?\s+)(?P<kind>" + KIND_ALT + r")\b\s*(?P<more>\S.*)$", raw)
+    if m and not getattr(ctx, "in_type", False) and not re.match(r"(?:or|and|,)\b", m.group("more")):
+        kinds = _kind_list(m.group("kind"))
+        if kinds and len(kinds) == 1 and kinds[0] in ("TRANSFER", "MFS_CASHOUT", "CARD_TXN", "BILL_PAY"):
+            ctx.in_type = True
+            try:
+                inner = compile_leaf(raw, ctx)
+            finally:
+                ctx.in_type = False
+            facts = _leaf_facts(inner, [])
+            if facts and all(_exclusive_to(f, kinds[0]) for f in facts if f != "event.type"):
+                return inner
+            if facts == ["event.type"]:
+                if re.search(r"\d|" + PH_OPEN + "|" + KW_OPEN, m.group("more")):
+                    raise CompileError(f"part of the leaf was not read: {raw}")
+                return inner
+            tleaf = {"fact": "event.type", "op": "eq", "value": kinds[0]}
+            return {"all": [tleaf] + (inner["all"] if "all" in inner else [inner])}
+    m = re.fullmatch(TYPE_SUBJ + r"\s*(?:'s|is|was)\s+(?:not|something other than|anything other than|other than)\s+(?:(?:an?|the)\s+)?(" + KIND_ALT + r")", raw)
+    if m:
+        kinds = _kind_list(m.group(1))
+        if kinds and len(kinds) == 1:
+            return {"fact": "event.type", "op": "neq", "value": kinds[0]}
     m = re.fullmatch(TYPE_SUBJ + r"\s*(?:'s|is|was)?\s*(not\s+)?(?:(" + KW_OPEN + r"(?:in|notin)" + KW_CLOSE + r")\s*)?"
                      + PH_OPEN + r"p(\d+)" + PH_CLOSE, raw)
     if m:
@@ -903,7 +955,34 @@ def compile_leaf(text: str, ctx: Ctx) -> dict:
         # "aged 60 or more" is the enum "60+", not a number
         if value == 60 and op == "gte":
             return {"fact": fact, "op": "eq", "value": "60+"}
+    if op in ("gt", "gte", "lt", "lte") and isinstance(value, int) and fact in NON_NUMERIC_FACTS:
+        return _compound_amount(rest, op, value, ctx, raw)
     return {"fact": fact, "op": op, "value": value}
+
+
+NON_NUMERIC_FACTS = {"counterparty.is_new", "counterparty.confirmed_fraud", "txn.geo_is_home", "event.entry_mode",
+                     "event.rail", "event.customer.segment", "event.type", "event.merchant.country",
+                     "event.merchant.category", "event.biller_category", "event.memo", "event.geo"}
+
+
+def _compound_amount(rest: str, op, value, ctx: Ctx, raw: str):
+    """'a card payment made online for at least 5000 Taka' -> all[entry mode ONLINE, amount >= 5000]."""
+    mark = KW_OPEN + "val" + KW_CLOSE
+    i = rest.find(mark)
+    if i < 0:
+        raise CompileError(f"numeric comparison on a non-numeric fact: {raw}")
+    before = rest[:i]
+    after = rest[i + len(mark):]
+    before = re.sub(r"\b(of|for|worth|amounting to|with an amount of|with amount)\s*$", " ", before.strip())
+    after = re.sub(r"^\s*(taka|tk|bdt)\b", " ", after)
+    sub = (before + " " + after).strip(" ,")
+    sub = re.sub(r"\s+", " ", sub)
+    leaf = compile_leaf(sub, ctx)
+    if leaf.get("fact") in (None, "event.amount") or str(leaf.get("fact", "")).startswith("unknown:"):
+        raise CompileError(f"numeric comparison on a non-numeric fact: {raw}")
+    amt = {"fact": "event.amount", "op": op, "value": value}
+    head = re.sub(r"^" + TYPE_SUBJ + r"\s*(?:'s|is|was)?\s*(?:(?:an?|the)\s+)?(?:" + KIND_ALT + r")?", "", before.strip()).strip(" ,")
+    return {"all": [leaf, amt] if head else [amt, leaf]}
 
 
 def _assertion(full: str, ctx: Ctx):
