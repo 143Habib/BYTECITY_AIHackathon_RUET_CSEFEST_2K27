@@ -82,6 +82,9 @@ def _valid(cond, text: str, quotes: list, depth=0) -> bool:
         return False
     if not (f in KNOWN_FACTS or f in EVENT_FIELDS or f.startswith("unknown:")):
         return False
+    wm = re.search(r"_(\d+)m(?:_inc)?$", f)
+    if wm and not re.search(r"(?<!\d)" + wm.group(1) + r"\s+minutes", text):
+        return False  # a window the text never says: the rule reads an undefined feature
     vals = cond.get("value")
     for v in (vals if isinstance(vals, list) else [vals]):
         if isinstance(v, bool) or v is None:

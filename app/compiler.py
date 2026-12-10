@@ -137,6 +137,17 @@ def condition_span(low: str, dmatch, rspan) -> str:
             sm = re.search(r"\.(\s+|$)", rest)
             cond = rest[:sm.start()] if sm else rest
             return _strip_outcome_tail(cond)
+    # outcome in the middle: "Two things together mean we hold it ...: A, and B."
+    tail_from = max(rspan[1] if rspan else d0, dmatch.end())
+    colon = low.find(":", tail_from)
+    if colon != -1:
+        head0 = low[:out_start]
+        rest = low[colon + 1:]
+        sm = re.search(r"\.(\s+|$)", rest)
+        cond = rest[:sm.start()] if sm else rest
+        if re.search(r"\b(any one|any|at least one|one or more|either)\b", head0):
+            return "any one of these: " + _strip_outcome_tail(cond)
+        return "all of these: " + _strip_outcome_tail(cond)
     # no introducer: condition is the sentence(s) before the outcome sentence
     head = low[:out_start]
     head = re.sub(r"(in that case|in this case|when that happens|then|if so|if that is so)[\s,]*$", "",
@@ -508,6 +519,9 @@ def _operator(text: str, ctx: Ctx):
         or re.search(r"\b(?:does not|doesn't|do not|don't) (?:equal|match)\s+(" + VALUE_ATOM + r")\s*$", t)
     if m:
         return "neq", parse_value_atom(m.group(1), ctx), t[:m.start()]
+    m = re.search(r"\b(?:done|made|carried out|performed|reset|happened)\s+(?:by|via|through|using|with|over)\s+(" + VALUE_ATOM + r")\s*$", t)
+    if m:
+        return "eq", parse_value_atom(m.group(1), ctx), t[:m.start()]
     m = re.search(r"\b(?:is|was|are)\s+(?:equal to|exactly|the same as|set to)\s+(" + VALUE_ATOM + r")\s*$", t) \
         or re.search(r"\b(?:equals?|matches|reads|says)\s+(?:exactly\s+)?(" + VALUE_ATOM + r")\s*$", t) \
         or re.search(r"\b(?:is|was|are|were)\s+(" + VALUE_ATOM + r")\s*$", t)
@@ -564,7 +578,7 @@ def _feature(text: str, ctx: Ctx, window):
     elif re.search(r"\b(total|sum|combined|in all|altogether|add(ed)? up|adds up|summed|together)\b", full) and \
             re.search(r"\bamounts?\b|\btaka\b|\bsum\b|\btotal\b", full):
         measure = "sum"
-    elif re.search(r"\bmemo\b|\bnote\b|\bmessage\b|\bmethod\b|\bhow .* reset\b|\bwhich device\b|\bdevice (they|the customer) (moved|switched|changed) to\b|\bnew device (id|was|is)\b|\bthe new device\b", full) and \
+    elif re.search(r"\bmemo\b|\bnote\b|\bmessage\b|\bmethod\b|\breset (was |were )?(done|made|carried out|performed) (by|via|through|using|over)\b|\bhow .* reset\b|\bwhich device\b|\bdevice (they|the customer) (moved|switched|changed) to\b|\bnew device (id|was|is)\b|\bthe new device\b", full) and \
             re.search(r"\b(latest|last|most recent|previous|newest)\b", full) and window is None:
         measure = "latest"
     elif re.search(r"\bminutes?\b", full) and window is None and re.search(
