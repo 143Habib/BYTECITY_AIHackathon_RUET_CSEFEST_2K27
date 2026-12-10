@@ -753,6 +753,9 @@ def _event_field(subj: str, full: str, op, value):
         return "event.source_country"
     if re.search(r"\bsalary\b|\bemployer\b|\bpaid the salary\b|\bsource\b", s):
         return "event.source"
+    if has_str and re.search(r"\b(customer'?s?|their|own|the sender'?s?) account\b|\baccount at byte city bank\b", s) \
+            and not re.search(r"\bpayee\b|\bcounterparty\b|\breceiv", s):
+        return "event.account_id"
     if re.search(r"\bpayee'?s? bank\b|\bbank of the payee\b|\breceiving bank\b|\bpayee .*\bbank\b|\bbank\b", s):
         return "event.counterparty.bank"
     if re.search(r"\bpayee'?s? name\b|\bname of the payee\b|\bpayee is (called|named)\b|\bname\b", s):
