@@ -20,7 +20,7 @@ Exactly **one worker process**: a night's state lives in that process's memory.
 Tests and replay:
 
 ```bash
-python -m pytest tests -q                              # 87 unit / end-to-end tests
+python -m pytest tests -q                              # ~390 unit, end-to-end and fuzz tests
 python -m tests.replay fixtures/night0.json             # replay a night in-process
 python -m tests.replay fixtures/night0.json https://bytecity-night-watch-bd58.onrender.com
 ```
@@ -92,6 +92,19 @@ An unreadable rule never sinks the ruleset: it is dropped (never matches) and th
 an ACK. With `ANTHROPIC_API_KEY` set, a rule whose parse failed or left an unknown phrase is
 sent once to Claude with the keyword table; the JSON is accepted only if every fact, operator,
 number, window and literal checks out against the table and the text.
+
+Safety rules in the compiler: a numeric comparison never lands on a boolean/enum fact (the
+phrase is split instead: "a card payment made online for at least 5000 Taka"); a "not" the
+parser cannot place fails the rule rather than compiling the positive; a past event's memo,
+method or device is never read as the current event's field; a value list stops at a clause
+boundary. An event kind said in the condition ("it's an MFS cash-out of more than 20000 Taka",
+"For any transfer where ...") is kept unless the rest of the condition only exists on that kind
+(Night 0's "a transfer to a payee they have never paid before" stays `counterparty.is_new`).
+
+Testing the compiler: ~250 paraphrase cases written to the desk conventions of Rule Language
+§1.7 (every keyword-table Meaning, enums in plain words, types, empty lists, nesting, every
+outcome/stop wording), plus a fuzz test that composes 186 proven single conditions with
+both/either/not/lists and six outcome placements and checks the exact AST.
 
 ## Assumptions (where the documents leave room)
 
