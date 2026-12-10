@@ -310,15 +310,15 @@ def protect(cond: str, ctx: Ctx) -> str:
     s = re.sub(r"\b(is|are|was)\s+(either\s+)?missing\s+or\s+(is\s+)?null\b", f" {KW_OPEN}ismissing{KW_CLOSE} ", s)
     s = re.sub(r"\b(is|are|was)\s+(either\s+)?null\s+or\s+missing\b", f" {KW_OPEN}ismissing{KW_CLOSE} ", s)
     # empty lists / groups
-    s = re.sub(r"\b(is\s+)?(one|any) of an empty list of values(,?\s*which is never true)?",
+    s = re.sub(r"(?<!contains )\b(is\s+)?(one|any) of an empty list of values(,?\s*which is never true)?",
                f" {KW_OPEN}in{KW_CLOSE} {PH_OPEN}lempty{PH_CLOSE} ", s)
     s = re.sub(r"\b(is\s+)?none of an empty list of values(,?\s*which is always true)?",
                f" {KW_OPEN}notin{KW_CLOSE} {PH_OPEN}lempty{PH_CLOSE} ", s)
-    s = re.sub(r"\bcontains any of an empty list of (values|strings|words)(,?\s*ignoring case)?(,?\s*which is never true)?",
+    s = re.sub(r"\bcontains any of (?:these,?\s*(?:ignoring case\s*)?:?\s*)?an empty list of (values|strings|words)(,?\s*ignoring case)?(,?\s*which is never true)?",
                f" {KW_OPEN}contains{KW_CLOSE} {PH_OPEN}lempty{PH_CLOSE} ", s)
     s = re.sub(r"\ball of an empty list of conditions( (are|is) (met|true))?(,?\s*which is always true)?",
                f" {KW_OPEN}true{KW_CLOSE} ", s)
-    s = re.sub(r"\b(any|one) of an empty list of conditions( (is|are) (met|true))?(,?\s*which is never true)?",
+    s = re.sub(r"\b(any one|at least one|any|one) of an empty list of conditions( (is|are) (met|true))?(,?\s*which is never true)?",
                f" {KW_OPEN}false{KW_CLOSE} ", s)
     # comparison phrases containing "or"
     s = re.sub(r"\b(?:more|greater|higher|larger|bigger) than or equal to\b|\b(?:equal to|the same as) or (?:more|greater|higher|larger|bigger) than\b", "at least", s)
@@ -1149,7 +1149,10 @@ def _compile_leaf(text: str, ctx: Ctx) -> dict:
         if f not in ("UNKNOWN", "AMBIG", None):
             fact = f
         elif window is not None or re.search(r"\bnumber of\b|\bhow many\b|\bdifferent\b|\bdistinct\b", full):
-            ef = None if (window is not None or re.search(r"\bminutes?\b", full)) else _event_field(rest, _expand(t, ctx), op, value)
+            if window is None and re.search(r"\bbeneficiary\b", full) and re.search(r"\bminutes?\b", full):
+                ef = _event_field(rest, _expand(t, ctx), op, value)  # "the number of minutes since ... added as a beneficiary"
+            else:
+                ef = None if (window is not None or re.search(r"\bminutes?\b", full)) else _event_field(rest, _expand(t, ctx), op, value)
             fact = ef or ("unknown:" + re.sub(r"\s+", "_", raw)[:60])
     if fact is None:
         fact = _event_field(rest, _expand(t, ctx), op, value)

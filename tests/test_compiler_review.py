@@ -38,3 +38,20 @@ def test_review_phrasings(text, when):
     assert r["when"] == when
     assert r["then"]["decision"] in ("HOLD",)
     assert r["stop"] is False
+
+
+EXTRA = [
+    ('If the memo contains any of these, ignoring case: an empty list of values, which is never true' + O,
+     L("event.memo", "contains_any", [])),
+    ('If the memo contains any of an empty list of values, which is never true' + O,
+     L("event.memo", "contains_any", [])),
+    ("If any one of an empty list of conditions is met, which is never true" + O, {"any": []}),
+    ("If at least one of an empty list of conditions is met, which is never true" + O, {"any": []}),
+    ("If the number of minutes since this customer saved this payee as a beneficiary is less than 60" + O,
+     L("counterparty.mins_since_beneficiary_add", "lt", 60)),
+]
+
+
+@pytest.mark.parametrize("text,when", EXTRA)
+def test_review_phrasings_empty_groups(text, when):
+    assert compile_rule_text(text)["when"] == when
