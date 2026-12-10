@@ -278,6 +278,7 @@ def protect(cond: str, ctx: Ctx) -> str:
         return f" {m.group(1)} {PH_OPEN}l{len(ctx.lists) - 1}{PH_CLOSE} "
     s = list_re.sub(_l, s)
     # appositive commas around "including this one" and window phrases
+    s = re.sub(r",\s*((?:not counting|excluding|without counting|leaving out) (?:this|the current) (?:one|event|payment|transfer|transaction|cash[\s-]?out))\s*,?", r"  ", s)
     s = re.sub(r",\s*((?:including|counting|plus) (?:this|the current|the present) (?:one|event|payment|transfer|transaction|cash[\s-]?out|card payment|bill payment)(?: too| as well| itself)?|this one included|this one counts too)\s*,?",
                r" \1 ", s)
     s = re.sub(r",\s*((?:in|within|during|over|across) the (?:last |past |previous |preceding )?\d+ minutes?)", r" \1", s)
@@ -831,7 +832,8 @@ def _assertion(full: str, ctx: Ctx):
     if re.search(r"\bnever (paid|sent|transferred)\b|\bnew payee\b|\bhas not paid\b|\bhasn't paid\b|\bnot paid .* before\b|\bfor the first time\b", s):
         return "counterparty.is_new", True
     if re.search(r"\b(made|happening|happens|done|sent|initiated|is|was)\b.*\b(from|in|at)\b.*\b(home|usual)\b", s):
-        return "txn.geo_is_home", True
+        neg = re.search(r"\b(not|isn't|wasn't|never|outside|away from|other than)\b", s)
+        return "txn.geo_is_home", not neg
     for field, fact in (("rail", "event.rail"), ("segment", "event.customer.segment"), ("entry_mode", "event.entry_mode")):
         for pat, v in ENUMS[field]:
             if field == "rail":
