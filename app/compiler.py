@@ -217,7 +217,7 @@ L_RE = re.compile(PH_OPEN + r"l(\d+)" + PH_CLOSE)
 P_RE = re.compile(PH_OPEN + r"p(\d+)" + PH_CLOSE)
 
 VALUE_ATOM = (r"(?:the (?:number|integer) -?\d+|the string " + PH_OPEN + r"q\d+" + PH_CLOSE + "|"
-              + PH_OPEN + r"q\d+" + PH_CLOSE + r"|-?\d+|true|false|null|"
+              + PH_OPEN + r"q\d+" + PH_CLOSE + r"|-?\d+(?:\s+(?:taka|tk|bdt|minutes?|days?|percent)\b)?|true|false|null|"
               r"npsb|beftn|rtgs|internal|online|pos|point[\s-]of[\s-]sale|elderly|students?|salaried|business|"
               r"expat[\s_-]family|general|fraud|legit|"
               r"(?:18|26|36|46)\s*(?:-|to)\s*(?:25|35|45|59)|60\s*\+)")
@@ -231,8 +231,9 @@ def parse_value_atom(tok: str, ctx: Ctx):
     m = re.fullmatch(r"(?:the string )?" + PH_OPEN + r"q(\d+)" + PH_CLOSE, tok)
     if m:
         return ctx.q(int(m.group(1)))
-    if re.fullmatch(r"-?\d+", tok):
-        return int(tok)
+    m = re.fullmatch(r"(-?\d+)(?:\s+(?:taka|tk|bdt|minutes?|days?|percent))?", tok)
+    if m:
+        return int(m.group(1))
     if tok == "true":
         return True
     if tok == "false":
