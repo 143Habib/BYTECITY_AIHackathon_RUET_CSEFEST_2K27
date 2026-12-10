@@ -300,6 +300,21 @@ def protect(cond: str, ctx: Ctx) -> str:
         return f" {PH_OPEN}p{len(ctx.parens) - 1}{PH_CLOSE} "
     s = re.sub(r"\(([^()]*)\)", _p, s)
     s = re.sub(r"\bboth ends of the window (are )?included\b", " ", s)
+    # "a card payment at a merchant outside "BD"" / "... at a merchant in "AE"": the merchant's country is a
+    # separate condition (it was lost or read as the entry mode)
+    _q = "(" + re.escape(PH_OPEN) + r"q\d+" + re.escape(PH_CLOSE) + ")"
+    _at = r"\s(?:made |paid |done )?(?:at|with|to) an? (?:merchant|shop|store)\s+(?:that is |which is |that's |located |based |registered )?"
+    s = re.sub(_at + r"(?:outside(?: of)?|whose country is not|not (?:located |based )?in|in a country other than)\s+" + _q,
+               r" and the merchant's country is not \1 ", s)
+    s = re.sub(_at + r"(?:whose country is|in|from)\s+" + _q, r" and the merchant's country is \1 ", s)
+    s = re.sub(r"\bthe merchant is (?:located |based )?outside(?: of)?\s+" + _q, r"the merchant's country is not \1", s)
+    # "the account had not been active for 180 days or more (before tonight)"
+    s = re.sub(r"\b(the (?:account|customer)) (?:had|has) not been (?:active|used)\b", r"\1 has been inactive", s)
+    s = re.sub(r"(\binactive for \d+ days?\s*(?:" + re.escape(OM) + "|" + re.escape(OL) + r")?)\s*before (?:tonight|this night|today)\b",
+               r"\1", s)
+    # "a bill payment for "GAMBLING" or "BETTING"", "a bill payment for "GAMBLING""
+    s = re.sub(r"\bbill payment (?:is )?for\s+(" + _q[1:-1] + r"(?:\s*(?:,|or|,\s*or)\s*" + _q[1:-1] + r")*)",
+               r"bill payment and the biller category is \1", s)
     # noun pairs joined by "or" that name one thing
     s = re.sub(r"\b(city|town)\s*(?:or|/)\s*(district|area|region)\b", r"\2", s)
     s = re.sub(r"\b(district|area)\s*(?:or|/)\s*(city|town)\b", r"\1", s)
