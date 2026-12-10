@@ -232,7 +232,7 @@ P_RE = re.compile(PH_OPEN + r"p(\d+)" + PH_CLOSE)
 VALUE_ATOM = (r"(?:the (?:number|integer) -?\d+|the string " + PH_OPEN + r"q\d+" + PH_CLOSE + "|"
               + PH_OPEN + r"q\d+" + PH_CLOSE + r"|-?\d+(?:\s+(?:taka|tk|bdt|minutes?|days?|percent)\b)?|true|false|null|"
               r"npsb|beftn|rtgs|internal|online|pos|point[\s-]of[\s-]sale|elderly|students?|salaried|business|"
-              r"expat[\s_-]family|general|fraud|legit|"
+              r"expat[\s_-]family|general|fraud|legitimate|legit|"
               r"(?:18|26|36|46)\s*(?:-|to)\s*(?:25|35|45|59)|60\s*\+)")
 
 
@@ -265,6 +265,9 @@ def protect(cond: str, ctx: Ctx) -> str:
         return f" {PH_OPEN}p{len(ctx.parens) - 1}{PH_CLOSE} "
     s = re.sub(r"\(([^()]*)\)", _p, s)
     s = re.sub(r"\bboth ends of the window (are )?included\b", " ", s)
+    # noun pairs joined by "or" that name one thing
+    s = re.sub(r"\b(city|town)\s*(?:or|/)\s*(district|area|region)\b", r"\2", s)
+    s = re.sub(r"\b(district|area)\s*(?:or|/)\s*(city|town)\b", r"\1", s)
     s = re.sub(r"\bwith both ends included\b", " ", s)
     # missing
     s = re.sub(r"\b(is|are|was)\s+(either\s+)?missing\s+or\s+(is\s+)?null\b", f" {KW_OPEN}ismissing{KW_CLOSE} ", s)
