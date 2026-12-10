@@ -329,8 +329,11 @@ def protect(cond: str, ctx: Ctx) -> str:
     art = r"(?:(?:an?|the)\s+)?"
     kalt = (KIND_ALT + r"|logged in|log(?:ged)? in|signed in|made (?:any )?(?:transfers?|logins?|card payments?|"
             r"bill payments?|(?:mfs )?cash[\s-]?outs?)|cashed out|transferred(?: money)?|paid bills?")
-    kind_list = re.compile(r"\b" + art + r"(?:" + kalt + r")(?:\s*(?:,\s*(?:(?:or|and)\s+)?|\s+(?:or|and)\s+)" + art
-                           + r"(?:" + kalt + r"))+\b")
+    # a kind word followed by its own attribute ("the bill is for ...", "the salary source") is not a kind
+    not_attr = (r"\b(?!\s+(?:source|country|category|method|id|name|bank)\b)"
+                r"(?!(?<=\bbill)\s+(?:is|was)\b)(?!(?<=\bsalary)\s+(?:is|was)\b)(?!(?<=\bremittance)\s+(?:is|was)\b)")
+    kind_list = re.compile(r"\b" + art + r"(?:" + kalt + r")" + not_attr + r"(?:\s*(?:,\s*(?:(?:or|and)\s+)?|\s+(?:or|and)\s+)" + art
+                           + r"(?:" + kalt + r")" + not_attr + r")+")
 
     def _k(m):
         ctx.parens.append(m.group(0))
@@ -1056,6 +1059,39 @@ def normalise(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+MONEY_KINDS = r"(?:mfs cash[\s-]?outs?|cash[\s-]?outs?|card payments?|bill payments?|transfers?)"
+KIND_INTRO_RE = re.compile(
+    r"(?:^|(?<=[.;:,]\s)|(?<=\s))(?:look(?:ing)?\s+(?:out\s+)?for|watch\s+(?:out\s+)?for|catch|check|for|on)\s+"
+    r"(?:any|every|each|all|an?)\s+(?P<k>" + MONEY_KINDS + r"(?:\s*(?:,\s*)?(?:or|and)\s+(?:an?\s+)?" + MONEY_KINDS + r")*)"
+    r"\s+(?P<w>where|in which|that|whose|when|if)\b")
+KIND_INTRO2_RE = re.compile(
+    r"^(?:look(?:ing)?\s+(?:out\s+)?for|watch\s+(?:out\s+)?for|catch)\s+(?P<k>" + MONEY_KINDS
+    + r"(?:\s*(?:,\s*)?(?:or|and)\s+" + MONEY_KINDS + r")*)\s+(?P<w>where|in which|that|whose|when|if)\b")
+
+
+def _kind_intro(low: str):
+    """'For any transfer where ...' / 'Look for MFS cash-outs where ...': the kind is part of the condition."""
+    m = KIND_INTRO_RE.search(low) or KIND_INTRO2_RE.search(low)
+    if not m:
+        return low, None
+    kinds = _kind_list(m.group("k"))
+    if not kinds:
+        return low, None
+    repl = "if the " if m.group("w") == "whose" else "if "
+    return low[:m.start()] + repl + low[m.end():], kinds
+
+
+def _with_kinds(when: dict, kinds: list) -> dict:
+    facts = [f for f in _leaf_facts(when, []) if f != "event.type"]
+    if len(kinds) == 1 and facts and all(_exclusive_to(f, kinds[0]) for f in facts):
+        return when
+    tleaf = ({"fact": "event.type", "op": "eq", "value": kinds[0]} if len(kinds) == 1
+             else {"fact": "event.type", "op": "in", "value": kinds})
+    if "all" in when:
+        return {"all": [tleaf] + when["all"]}
+    return {"all": [tleaf, when]}
+
+
 def compile_rule_text(text: str) -> dict:
     ctx = Ctx()
     t = normalise(text)
@@ -1065,6 +1101,7 @@ def compile_rule_text(text: str) -> dict:
         return f"{PH_OPEN}q{len(ctx.quotes) - 1}{PH_CLOSE}"
     t = re.sub(r'"([^"]*)"', _q, t)
     low = t.lower()
+    low, intro_kinds = _kind_intro(low)
     decision, reason, freeze, stop, dmatch, rspan = extract_outcome(low)
     cond_text = condition_span(low, dmatch, rspan)
     prot = protect(cond_text, ctx)
@@ -1073,6 +1110,8 @@ def compile_rule_text(text: str) -> dict:
     when = p.parse_list()
     if p.peek() is not None:
         raise CompileError("trailing tokens")
+    if intro_kinds:
+        when = _with_kinds(when, intro_kinds)
     return {"when": when, "then": {"decision": decision, "reason": reason, "freeze": freeze},
             "stop": stop}
 
