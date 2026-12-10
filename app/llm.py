@@ -49,6 +49,8 @@ condition := {"fact": keyword, "op": op, "value": v} | {"all": [condition,...]} 
 ops: eq, neq (same JSON type), gt, gte, lt, lte (integers), in, not_in (array), contains_any (array of strings, case-insensitive substring), is_missing (value null).
 Wording conventions: "X or more"/"at least X" = gte; "X or less"/"no more than X" = lte; "more than X" = gt; "less than X" = lt;
 "is not equal to"/"is something other than" = neq; "it is not the case that ..." = not over the group it covers; "is missing or null" = is_missing;
+"unless X"/"except when X" = not X; "neither A nor B" = not(any[A, B]); "does not contain any of these" = not(contains_any); "is present"/"is not missing" = not(is_missing);
+"does not exceed X" = lte; "N minutes ago or earlier" = N or more minutes ago (gte on a minutes-since fact), "N minutes ago or later" = lte;
 "is one of" = in; "is none of" = not_in; "contains any of these, ignoring case" = contains_any; "both..and"/"all of these" = all; "either..or"/"any one of these" = any.
 "the number 1" means integer 1; "the string \\"7000\\"" means string "7000"; quoted text is a string literal kept exactly.
 Plain-word enums: rails NPSB/BEFTN/RTGS/INTERNAL; segments STUDENT/SALARIED/BUSINESS/ELDERLY/EXPAT_FAMILY/GENERAL; age bands "18-25","26-35","36-45","46-59","60+" ("aged 60 or more" = eq "60+"); entry modes ONLINE/POS; event types TRANSFER, MFS_CASHOUT, CARD_TXN, BILL_PAY, LOGIN, ...
