@@ -49,3 +49,16 @@ def test_negated_decision_and_reason_words(outcome, decision, reason):
     r = compile_rule_text(C + outcome)
     assert r["when"] == W
     assert (r["then"]["decision"], r["then"]["reason"]) == (decision, reason)
+
+
+@pytest.mark.parametrize("outcome,reason", [
+    ("hold it, reason MULE_ACTIVITY, and keep checking the rest.", "MULE_ACTIVITY"),
+    ("hold it as SOCIAL_ENGINEERING_SCAM and keep checking the rest.", "SOCIAL_ENGINEERING_SCAM"),
+    ("hold it as a dormant-account reactivation and keep checking the rest.", "DORMANT_REACTIVATION"),
+    ("hold it as an account take-over and keep checking the rest.", "ACCOUNT_TAKEOVER"),
+    ("approve it with reason NONE and keep checking the rest.", "NONE"),
+    ("hold it as a possible card-testing attack and keep checking the rest.", "CARD_TESTING"),
+])
+def test_reason_spellings(outcome, reason):
+    r = compile_rule_text(C + outcome)
+    assert r["when"] == W and r["then"]["reason"] == reason

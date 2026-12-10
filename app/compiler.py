@@ -29,12 +29,12 @@ class CompileError(Exception):
 # ======================================================================= outcome
 
 REASONS = [
-    (r"no fraud reason", "NONE"),
-    (r"account[\s-]+takeover", "ACCOUNT_TAKEOVER"),
-    (r"mule activity", "MULE_ACTIVITY"),
-    (r"social[\s-]+engineering scam", "SOCIAL_ENGINEERING_SCAM"),
-    (r"card testing", "CARD_TESTING"),
-    (r"dormant reactivation", "DORMANT_REACTIVATION"),
+    (r"no fraud reason|reason:?\s+none", "NONE"),
+    (r"account[\s_-]+take[\s_-]?over", "ACCOUNT_TAKEOVER"),
+    (r"mule[\s_-]+activity", "MULE_ACTIVITY"),
+    (r"social[\s_-]+engineering[\s_-]+scam", "SOCIAL_ENGINEERING_SCAM"),
+    (r"card[\s_-]+testing", "CARD_TESTING"),
+    (r"dormant(?:[\s_-]+account)?[\s_-]+reactivation", "DORMANT_REACTIVATION"),
 ]
 DECISION_RE = re.compile(
     r"\b(approve|approves|approved|approving|hold|holds|holding|held|decline|declines|declined|declining)\b")
