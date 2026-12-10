@@ -232,6 +232,85 @@ def test_compile_fail_and_session_isolation(run):
     run(go())
 
 
+HOLD_BIG = "If the amount is 50000 Taka or more, hold it as an account takeover and don't check any further rules."
+DECLINE_BIG = "If the amount is 50000 Taka or more, decline it as an account takeover and don't check any further rules."
+RICH = [{"account_id": "A-1", "customer_id": "C-1", "balance": 1000000}]
+GIBBERISH = "Purple elephants whistle sideways whenever the moon is triangular."
+
+
+def _fail_on(monkeypatch, calls_to_fail):
+    """Make the n-th ruleset compile (1-based) fail as a whole; the others compile normally."""
+    import app.session as session
+    real = session.compile_ruleset
+    n = {"i": 0}
+    async def fake(rs):
+        n["i"] += 1
+        if n["i"] in calls_to_fail:
+            return None, False
+        return await real(rs)
+    monkeypatch.setattr(session, "compile_ruleset", fake)
+
+
+def test_failed_rules_update_keeps_previous_ruleset(run, monkeypatch):
+    """Rule Language 1.8: a failed RULES_UPDATE answers 422 COMPILATION_FAILED (its duplicate too)
+    and the previous ruleset stays in force."""
+    _fail_on(monkeypatch, {2})
+    async def go():
+        async with client() as c:
+            s = sid()
+            st, b = await post(c, start_event(s, rules=[rule("R-H", HOLD_BIG)], accounts=RICH))
+            assert (st, b["decision"]) == (200, "ACK")
+            st, b = await post(c, transfer(s, 2, 1, 60000))
+            assert b["decision"] == "HOLD" and b["matched_rules"] == ["R-H"]
+            upd = simple(s, 3, 2, "RULES_UPDATE", rules={"version": "R-2", "default": {"decision": "APPROVE", "reason": "NONE"},
+                                                          "rules": [rule("R-D", DECLINE_BIG)]})
+            assert await post(c, upd) == (422, {"error": "COMPILATION_FAILED"})
+            assert await post(c, upd) == (422, {"error": "COMPILATION_FAILED"})
+            st, b = await post(c, transfer(s, 4, 3, 60000))
+            assert b["decision"] == "HOLD" and b["matched_rules"] == ["R-H"]
+    run(go())
+
+
+def test_failed_session_start_keeps_config_and_default(run, monkeypatch):
+    """Rule Language 1.8: after a failed SESSION_START the night has its config and accounts
+    but no rules, so every event gets the ruleset's default."""
+    _fail_on(monkeypatch, {1})
+    async def go():
+        async with client() as c:
+            s = sid()
+            start = start_event(s, rules=[rule("R-H", HOLD_BIG)])
+            assert await post(c, start) == (422, {"error": "COMPILATION_FAILED"})
+            assert await post(c, start) == (422, {"error": "COMPILATION_FAILED"})
+            st, b = await post(c, transfer(s, 2, 1, 60000))
+            assert st == 200 and b["decision"] == "APPROVE" and b["matched_rules"] == []
+            assert b["balance_after"] == 40000          # account balance from config
+            st, b = await post(c, transfer(s, 3, 2, 50000))
+            assert b["decision"] == "DECLINE" and b["reason_codes"] == ["INSUFFICIENT_FUNDS"]
+    run(go())
+
+
+def test_one_unreadable_rule_still_acks_and_keeps_the_rest(run, monkeypatch):
+    """Rule Language 1.8 'What it costs': the expected answer to a ruleset is always the ACK and later
+    events are graded against the full new ruleset. So one unreadable rule is dropped (it never
+    matches), the event is ACKed and every other new rule is in force: a 422 would fail the event
+    and keep the old rules, which the grader no longer uses."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    async def go():
+        async with client() as c:
+            s = sid()
+            st, b = await post(c, start_event(s, rules=[rule("R-H", HOLD_BIG), rule("R-X", GIBBERISH, 1)], accounts=RICH))
+            assert (st, b["decision"]) == (200, "ACK")
+            st, b = await post(c, transfer(s, 2, 1, 60000))
+            assert b["decision"] == "HOLD" and b["matched_rules"] == ["R-H"]
+            upd = simple(s, 3, 2, "RULES_UPDATE", rules={"version": "R-2", "default": {"decision": "APPROVE", "reason": "NONE"},
+                                                          "rules": [rule("R-D", DECLINE_BIG), rule("R-X", GIBBERISH, 1)]})
+            st, b = await post(c, upd)
+            assert (st, b["decision"]) == (200, "ACK")
+            st, b = await post(c, transfer(s, 4, 3, 60000))
+            assert b["decision"] == "DECLINE" and b["matched_rules"] == ["R-D"]
+    run(go())
+
+
 def test_undefined_fact_reads_missing(run, monkeypatch):
     """Rule Language 1.6 item 5: something the table does not define is a missing fact, never computed."""
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
