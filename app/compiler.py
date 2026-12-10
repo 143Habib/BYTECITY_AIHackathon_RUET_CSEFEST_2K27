@@ -890,6 +890,13 @@ def has_unknown(cond) -> bool:
     return cond["fact"].startswith("unknown:")
 
 
+def outcome_only(text: str):
+    t = normalise(text)
+    t = re.sub(r'"([^"]*)"', " Q ", t)
+    decision, reason, freeze, stop, _, _ = extract_outcome(t.lower())
+    return {"decision": decision, "reason": reason, "freeze": freeze}, stop
+
+
 async def compile_one(text: str) -> dict:
     if text in _CACHE:
         return _CACHE[text]
@@ -904,13 +911,10 @@ async def compile_one(text: str) -> dict:
         try:
             res = await llm.compile_rule(text)
             if res is not None:
-                if det is not None:
-                    # the deterministic outcome words are exact
-                    res["then"] = det["then"]
-                    res["stop"] = det["stop"]
-                det = res
-        except Exception:  # noqa
-            pass
+                then, stop = (det["then"], det["stop"]) if det is not None else outcome_only(text)
+                det = {"when": res["when"], "then": then, "stop": stop}
+        except Exception as exc:  # noqa
+            print(f"[compile] llm failed: {exc!r}", flush=True)
     if det is None:
         raise CompileError(str(err))
     _CACHE[text] = det
