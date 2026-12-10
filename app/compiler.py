@@ -289,6 +289,11 @@ def protect(cond: str, ctx: Ctx) -> str:
         return f" {m.group(1)} {PH_OPEN}l{len(ctx.lists) - 1}{PH_CLOSE} "
     s = list_re.sub(_l, s)
     # appositive commas around "including this one" and window phrases
+    cur = r"(?:this|the current|the present) (?:one|event|payment|transfer|transaction|cash[\s-]?out|card payment|bill payment)"
+    s = re.sub(r",\s*((?:and )?(?:with )?" + cur + r" (?:also |too |itself )?(?:counting|counts|counted|included|is included|is counted)(?: too| as well)?)\s*,?",
+               r" \1 ", s)
+    s = re.sub(r",\s*((?:with|and) " + cur + r" (?:also )?(?:included|counted))\s*,?", r" \1 ", s)
+    s = re.sub(r",\s*(?=whose (?:time|ts|timestamp)\b)", " ", s)
     s = re.sub(r",\s*((?:not counting|excluding|without counting|leaving out) (?:this|the current) (?:one|event|payment|transfer|transaction|cash[\s-]?out))\s*,?", r"  ", s)
     s = re.sub(r",\s*((?:including|counting|plus) (?:this|the current|the present) (?:one|event|payment|transfer|transaction|cash[\s-]?out|card payment|bill payment)(?: too| as well| itself)?|this one included|this one counts too)\s*,?",
                r" \1 ", s)
@@ -308,7 +313,7 @@ def protect(cond: str, ctx: Ctx) -> str:
     s = kind_list.sub(_k, s)
     # connectors
     s = re.sub(r"\bon top of (all |both )?(of )?(those|that|these|this|them|it)( two| three)?\b,?", " and ", s)
-    s = re.sub(r"\b(in addition|additionally|as well as|and also|and on top|also)\b,?", " and ", s)
+    s = re.sub(r"\b(in addition|additionally|as well as|and also|and on top)\b,?", " and ", s)
     s = re.sub(r"\band\s+and\b", " and ", s)
     # group openers
     num = r"(?:two|three|four|five|2|3|4|5)"
