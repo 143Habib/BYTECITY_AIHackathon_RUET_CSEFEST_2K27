@@ -1,0 +1,5 @@
+.git
+tests
+fixtures
+__pycache__
+*.pyc
