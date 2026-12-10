@@ -6,7 +6,7 @@ place in the night, keeps balances / holds / freezes / history, compiles the ris
 **spoken English rules** into exact rules, evaluates them, and answers synchronously.
 
 - Live base URL: `https://bytecity-night-watch-bd58.onrender.com`
-- Endpoints: `GET /health` → `{"status":"ok"}` · `POST /decide` → one decision per event
+- Endpoints: `GET /health` → `{"status":"ok"}` · `POST /decide` → one decision per event · `GET /` → a short JSON description
 
 ## Run locally
 
@@ -20,7 +20,7 @@ Exactly **one worker process**: a night's state lives in that process's memory.
 Tests and replay:
 
 ```bash
-python -m pytest tests -q                              # ~390 unit, end-to-end and fuzz tests
+python -m pytest tests -q                              # ~440 unit, end-to-end and fuzz tests
 python -m tests.replay fixtures/night0.json             # replay a night in-process
 python -m tests.replay fixtures/night0.json https://bytecity-night-watch-bd58.onrender.com
 ```
