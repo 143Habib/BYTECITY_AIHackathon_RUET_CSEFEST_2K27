@@ -230,3 +230,20 @@ def test_compile_fail_and_session_isolation(run):
             b = await post(c, transfer(s2, 2, 1, 40))
             assert a[1]["balance_after"] == 99960 and b[1]["balance_after"] == 10
     run(go())
+
+
+def test_undefined_fact_reads_missing(run, monkeypatch):
+    """Rule Language 1.6 item 5: something the table does not define is a missing fact, never computed."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    rules = [rule("R-RISK", "If the customer's risk score is more than 80, decline it as mule activity and keep checking the rest.", 5),
+             rule("R-MISS", "If the customer's risk score is missing or null, hold it as mule activity and keep checking the rest.", 10),
+             rule("R-W7", "If the number of outgoing payments (transfers, MFS cash-outs, card payments or bill payments) from the same account in the 7 minutes before this one is 0 or more, decline it as card testing and keep checking the rest.", 20)]
+    async def go():
+        async with client() as c:
+            s = sid()
+            st, b = await post(c, start_event(s, rules=rules))
+            assert st == 200 and b["decision"] == "ACK"
+            st, b = await post(c, transfer(s, 2, 1, 100))
+            assert b["matched_rules"] == ["R-MISS"] and b["decision"] == "HOLD"
+            assert all(k.startswith(("f.", "txn.", "account.", "counterparty.")) for k in b["facts"])
+    run(go())
