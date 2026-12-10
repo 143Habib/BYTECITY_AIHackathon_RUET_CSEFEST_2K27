@@ -256,6 +256,9 @@ def parse_value_atom(tok: str, ctx: Ctx):
     return ("enum", tok)
 
 
+APPOS_END = (r"(?:,(?=\s*(?:is|are|was|were|has|have|had|reaches|reached|comes|came|totals?|adds?|exceeds?|equals|number|numbers|stands|amounts)\b))?")
+
+
 def protect(cond: str, ctx: Ctx) -> str:
     s = " " + cond + " "
     s = s.replace("—", ":").replace("–", ":")
@@ -297,22 +300,26 @@ def protect(cond: str, ctx: Ctx) -> str:
     s = re.sub(r"\b(is|are|was|equals)\s+(not\s+)?(one|any) of(\s+(these|the following|the values|these values))?\s*:?",
                lambda m: f" {KW_OPEN}{'notin' if m.group(2) else 'in'}{KW_CLOSE} ", s)
 
+    # an element ends at a separator or the end; "3 or more different accounts" after the list is a new clause
+    atom_end = r"(?=\s*(?:,|;|\.|:|$)|\s+(?:or|and|then|hold|decline|approve)\b)"
+    atom = r"(?:" + VALUE_ATOM + r")" + atom_end
     list_re = re.compile(
-        r"(" + KW_OPEN + r"(?:in|notin|contains)" + KW_CLOSE + r")\s+(" + VALUE_ATOM + r"(?:\s*(?:,|;)\s*(?:(?:or|and)\s+)?" + VALUE_ATOM + r"|\s+(?:or|and)\s+" + VALUE_ATOM + r")*)")
+        r"(" + KW_OPEN + r"(?:in|notin|contains)" + KW_CLOSE + r")\s+(" + atom + r"(?:\s*(?:,|;)\s*(?:(?:or|and)\s+)?" + atom + r"|\s+(?:or|and)\s+" + atom + r")*)")
 
     def _l(m):
         items = re.split(r"\s*(?:,|;)\s*(?:(?:or|and)\s+)?|\s+(?:or|and)\s+", m.group(2).strip())
         ctx.lists.append([parse_value_atom(x, ctx) for x in items if x.strip()])
         return f" {m.group(1)} {PH_OPEN}l{len(ctx.lists) - 1}{PH_CLOSE} "
     s = list_re.sub(_l, s)
-    # appositive commas around "including this one" and window phrases
+    # appositive commas around "including this one" and window phrases; the closing comma is only part of the
+    # appositive when the sentence goes on with its verb ("..., including this one, is 3 or more")
     cur = r"(?:this|the current|the present) (?:one|event|payment|transfer|transaction|cash[\s-]?out|card payment|bill payment)"
-    s = re.sub(r",\s*((?:and )?(?:with )?" + cur + r" (?:also |too |itself )?(?:counting|counts|counted|included|is included|is counted)(?: too| as well)?)\s*,?",
+    s = re.sub(r",\s*((?:and )?(?:with )?" + cur + r" (?:also |too |itself )?(?:counting|counts|counted|included|is included|is counted)(?: too| as well)?)\s*" + APPOS_END,
                r" \1 ", s)
-    s = re.sub(r",\s*((?:with|and) " + cur + r" (?:also )?(?:included|counted))\s*,?", r" \1 ", s)
+    s = re.sub(r",\s*((?:with|and) " + cur + r" (?:also )?(?:included|counted))\s*" + APPOS_END, r" \1 ", s)
     s = re.sub(r",\s*(?=whose (?:time|ts|timestamp)\b)", " ", s)
-    s = re.sub(r",\s*((?:not counting|excluding|without counting|leaving out) (?:this|the current) (?:one|event|payment|transfer|transaction|cash[\s-]?out))\s*,?", r"  ", s)
-    s = re.sub(r",\s*((?:including|counting|plus) (?:this|the current|the present) (?:one|event|payment|transfer|transaction|cash[\s-]?out|card payment|bill payment)(?: too| as well| itself)?|this one included|this one counts too)\s*,?",
+    s = re.sub(r",\s*((?:not counting|excluding|without counting|leaving out) (?:this|the current) (?:one|event|payment|transfer|transaction|cash[\s-]?out))\s*" + APPOS_END, r"  ", s)
+    s = re.sub(r",\s*((?:including|counting|plus) (?:this|the current|the present) (?:one|event|payment|transfer|transaction|cash[\s-]?out|card payment|bill payment)(?: too| as well| itself)?|this one included|this one counts too)\s*" + APPOS_END,
                r" \1 ", s)
     s = re.sub(r",\s*((?:in|within|during|over|across) the (?:last |past |previous |preceding )?\d+ minutes?)", r" \1", s)
     s = re.sub(r"(\bbefore (?:this|the current|it)(?: one| event| payment| transfer| transaction| cash[\s-]?out| login)?),\s*(?=(?:including|counting|is|are|was|were|has|have|had|equals|comes|came|reaches|reached|totals?|adds)\b)",
