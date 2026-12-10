@@ -257,7 +257,7 @@ def parse_value_atom(tok: str, ctx: Ctx):
     return ("enum", tok)
 
 
-APPOS_END = (r"(?:,(?=\s*(?:is|are|was|were|has|have|had|reaches|reached|comes|came|totals?|adds?|exceeds?|equals|number|numbers|stands|amounts)\b))?")
+APPOS_END = (r"(?:,(?=\s*(?:is|are|was|were|has|have|had|reaches|reached|comes|came|totals?|adds?|exceeds?|equals|number|numbers|stands|amounts|went|go|goes|made|sent|got)\b))?")
 
 
 def protect(cond: str, ctx: Ctx) -> str:
@@ -723,7 +723,7 @@ def _event_field(subj: str, full: str, op, value):
         return "counterparty.mins_since_beneficiary_add"
     if re.search(r"\bfirst paid\b|\bfirst (sent|paid) (money )?to\b|\bfirst payment to\b|\bfirst (seen|appeared|showed up|known|used|recorded)\b", s) and re.search(r"\bdays?\b", s):
         return "counterparty.first_seen_days"
-    if re.search(r"\bnever (paid|sent|transferred)\b|\bnew payee\b|\bpayee (is|being|was) (not )?new\b|\bis the payee new\b|\bnot paid (them|this payee|before)\b|\bhas not paid\b|\bhasn't paid\b|\bfirst time\b", s):
+    if re.search(r"\bnever (paid|sent|transferred)\b|\bnew payee\b|\bpayee (is|being|was) (not )?new\b|\bis the payee new\b|\bnot paid (them|this payee|before)\b|\bhas not paid\b|\bhasn't paid\b|\bfirst time\b(?!.*\b(?:device|card|login|logged|merchant|seen|agent|biller|location|city|district)\b)", s):
         return "counterparty.is_new"
     if re.search(r"\bper ?cent\b|%|\bpercentage\b", s) and re.search(r"\bmonthly\b|\baverage\b", s):
         return "txn.amount_pct_of_monthly_avg"
@@ -881,8 +881,73 @@ NEG_OK_RE = re.compile(r"\b(never|not|hasn't|hadn't|haven't|has not|had not)\s+(
                        r"|\bnot counting\b|\bno (more|less|fewer|greater|higher|lower) than\b|\bnot (more|less|fewer|greater|higher|lower) than\b")
 
 
+SEG_SIG = r"\b(elderly|students?|salaried|business|expat[\s_-]famil(?:y|ies)|general)(?:'s)?\s+(?:customers?|accounts?|persons?|people|clients?)\b"
+SIGNALS = [
+    # (regex on the expanded leaf, builder) -- one clause that packs several plain conditions together
+    (re.compile(r"\b(?:an?|the)\s+" + SEG_SIG), lambda m: {"fact": "event.customer.segment", "op": "eq",
+                                                          "value": _enum_value("event.customer.segment", m.group(1))}),
+    (re.compile(r"\b(?:sends?|makes?|pays?|it'?s|is)\s+(?:an?\s+)(mfs cash[\s-]?out|cash[\s-]?out|card payment|bill payment|transfer)\b"),
+     lambda m: {"fact": "event.type", "op": "eq", "value": _enum_value("event.type", m.group(1))}),
+    (re.compile(r"\bnever (?:paid|sent money to|transferred to)\b|\bnew payee\b|\bfirst time\b(?!.*\b(?:device|card|login|logged|merchant|seen|agent|biller|location|city|district)\b)"),
+     lambda m: {"fact": "counterparty.is_new", "op": "eq", "value": True}),
+    (re.compile(r"\b(?:by|over|via|through|using)\s+(npsb|beftn|rtgs|internal)\b"),
+     lambda m: {"fact": "event.rail", "op": "eq", "value": m.group(1).upper()}),
+    (re.compile(r"\b(online)\b"), lambda m: {"fact": "event.entry_mode", "op": "eq", "value": "ONLINE"}),
+]
+
+
+def _packed_clause(raw: str, ctx: Ctx, leaf: dict):
+    """'an elderly customer sends a transfer of at least 30000 Taka to a payee they have never paid before':
+    every plain condition packed into the clause is kept (all of them), never just the last one read."""
+    full = _expand(raw, ctx)
+    if _find_window(full)[0] is not None or re.search(r"\b(number of|how many|different|minutes?|latest|last|previous)\b", full):
+        return leaf
+    found = []
+    for rx, build in SIGNALS:
+        m = rx.search(full)
+        if m:
+            found.append((m.start(), build(m)))
+    if not found:
+        return leaf
+    if leaf is None:
+        # nothing read the clause as a whole: build it from its plain parts plus an amount comparison
+        op, value, _rest = _operator(raw, ctx)
+        kids = []
+        if op in ("gt", "gte", "lt", "lte") and isinstance(value, int) and re.search(r"\btaka\b|\bamount\b", full):
+            kids = [{"fact": "event.amount", "op": op, "value": value}]
+        elif op is not None:
+            raise CompileError(f"unparsed leaf: {raw}")
+        if len(found) + len(kids) < 2:
+            raise CompileError(f"unparsed leaf: {raw}")
+        leaf = {"all": kids} if kids else None
+    have = _leaf_facts(leaf, []) if leaf else []
+    extra = [(pos, l) for pos, l in found if l["fact"] not in have]
+    if not extra:
+        return leaf
+    kids = (leaf["all"] if "all" in leaf else [leaf]) if leaf else []
+    parts = sorted(extra, key=lambda x: x[0])
+    out = [l for _, l in parts if l["fact"] != "event.type"]
+    tl = [l for _, l in parts if l["fact"] == "event.type"]
+    facts = [l["fact"] for l in kids + out]
+    if tl and not (facts and all(_exclusive_to(f, tl[0]["value"]) for f in facts)):
+        out = tl + out
+    if not out:
+        return leaf
+    allk = out + kids
+    return allk[0] if len(allk) == 1 else {"all": allk}
+
+
 def compile_leaf(text: str, ctx: Ctx) -> dict:
-    leaf = _compile_leaf(text, ctx)
+    if getattr(ctx, "in_type", False):
+        leaf = _compile_leaf(text, ctx)
+    else:
+        try:
+            leaf = _compile_leaf(text, ctx)
+        except CompileError:
+            leaf = None
+        leaf = _packed_clause(text.strip(), ctx, leaf)
+        if leaf is None:
+            raise CompileError(f"unparsed leaf: {text.strip()}")
     # a leaf that says "not" but came out as a plain positive equality lost its negation: never run it inverted
     raw = text.strip()
     if "fact" in leaf and leaf["op"] == "eq" and leaf["value"] is not False and NEG_RE.search(raw) \
