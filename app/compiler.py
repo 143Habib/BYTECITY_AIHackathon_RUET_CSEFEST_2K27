@@ -231,8 +231,9 @@ P_RE = re.compile(PH_OPEN + r"p(\d+)" + PH_CLOSE)
 
 VALUE_ATOM = (r"(?:the (?:number|integer) -?\d+|the string " + PH_OPEN + r"q\d+" + PH_CLOSE + "|"
               + PH_OPEN + r"q\d+" + PH_CLOSE + r"|-?\d+(?:\s+(?:taka|tk|bdt|minutes?|days?|percent)\b)?|true|false|null|"
-              r"npsb|beftn|rtgs|internal|online|pos|point[\s-]of[\s-]sale|elderly|students?|salaried|business|"
-              r"expat[\s_-]family|general|fraud|legitimate|legit|"
+              r"npsb|beftn|rtgs|internal|online|pos|point[\s-]of[\s-]sale|"
+              r"(?:(?:an?|the)\s+)?(?:elderly|students?|salaried|business|expat[\s_-]family|general)(?:\s+customers?)?|"
+              r"fraud|legitimate|legit|"
               r"(?:18|26|36|46)\s*(?:-|to)\s*(?:25|35|45|59)|60\s*\+)")
 
 
@@ -922,6 +923,9 @@ def compile_leaf(text: str, ctx: Ctx) -> dict:
         # boolean assertions and enum statements
         fact, value2 = _assertion(full, ctx)
         if fact:
+            if fact in ("event.rail", "event.customer.segment", "event.entry_mode", "event.type",
+                        "event.customer.age_band") and re.search(r"\b(not|isn't|wasn't|aren't|never)\b", full):
+                return {"fact": fact, "op": "neq", "value": value2}
             return {"fact": fact, "op": "eq", "value": value2}
 
     if looks_history:
@@ -1018,7 +1022,7 @@ def _assertion(full: str, ctx: Ctx):
                         re.search(r"\bis an? " + pat + r" transfer\b|\b" + pat + r" transfer\b|\bthe rail is " + pat + r"\b", s):
                     return fact, v
             elif field == "segment":
-                if re.search(r"\b(customer|they|the customer)\b.*\b(is|are|belongs? to|is in|is part of|comes? from|is from)\s+(an?\s+|the\s+)?" + pat + r"\b|\b" + pat + r" customers?\b", s):
+                if re.search(r"\b(customer|they|the customer)\b.*\b(is|are|belongs? to|is in|is part of|comes? from|is from)\s+(not\s+)?(an?\s+|the\s+)?" + pat + r"\b|\b" + pat + r" customers?\b", s):
                     return fact, v
             else:
                 if re.search(r"\b(made|used|paid|done|happens|is|was)\b.*\b" + pat + r"\b|\b" + pat + r" (payment|purchase|transaction)\b", s):
