@@ -11,7 +11,8 @@ from app.compiler import compile_rule_text
 from tests import test_compiler_fuzz as fz
 
 MODULES = ["tests.test_compiler4", "tests.test_compiler5", "tests.test_compiler6", "tests.test_compiler7",
-           "tests.test_compiler12", "tests.test_compiler13", "tests.test_compiler14"]
+           "tests.test_compiler12", "tests.test_compiler13", "tests.test_compiler14", "tests.test_compiler15", "tests.test_compiler16",
+           "tests.test_compiler8"]
 
 
 def harvest():

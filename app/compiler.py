@@ -332,7 +332,7 @@ def protect(cond: str, ctx: Ctx) -> str:
     # a kind word followed by its own attribute ("the bill is for ...", "the salary source") is not a kind
     not_attr = (r"\b(?!\s+(?:source|country|category|method|id|name|bank)\b)"
                 r"(?!(?<=\bbill)\s+(?:is|was)\b)(?!(?<=\bsalary)\s+(?:is|was)\b)(?!(?<=\bremittance)\s+(?:is|was)\b)")
-    kind_list = re.compile(r"\b" + art + r"(?:" + kalt + r")" + not_attr + r"(?:\s*(?:,\s*(?:(?:or|and)\s+)?|\s+(?:or|and)\s+)" + art
+    kind_list = re.compile(r"\b" + art + r"(?:" + kalt + r")" + not_attr + r"(?:\s*(?:,\s*(?:(?:or|and)\s+)?|\s+(?:or|and)\s+)" + r"(?:an?\s+)?"
                            + r"(?:" + kalt + r")" + not_attr + r")+")
 
     def _k(m):
